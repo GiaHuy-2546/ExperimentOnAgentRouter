@@ -178,10 +178,22 @@ class OpenAILLM:
         except Exception:
             return None, None
 
+    @staticmethod
+    def _build_messages(model: str, system: str, user: str) -> List[Dict[str, str]]:
+        # Gemma 2 chat templates reject the 'system' role; fold system instructions into 'user'.
+        if "gemma" in (model or "").lower():
+            return [{"role": "user", "content": f"{system}\n\n{user}".strip()}]
+        return [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+
     # ---------- 主调用：拿 JSON ----------
     def ask_json(self, model: str, system: str, user: str, max_answer_words: int = 20) -> Dict[str, Any]:
         if not self.available():
-            raise RuntimeError("Together client not available (no key or import failure).")
+            raise RuntimeError("LLM client not available (no key, base_url, or import failure).")
+
+        msgs = self._build_messages(model, system, user)
 
         # --- 针对 OSS 模型：不传 response_format，不做任何 post-process，直接回原文 ---
         model_lc = (model or "").lower()
@@ -189,10 +201,7 @@ class OpenAILLM:
         if is_oss:
             resp = self._client.chat.completions.create(
                 model=model,
-                messages=[
-                    {"role": "system", "content": system},
-                    {"role": "user",   "content": user},
-                ],
+                messages=msgs,
                 temperature=self.temperature,
                 max_tokens=self.max_tokens,
                 top_p=1.0,
@@ -209,10 +218,7 @@ class OpenAILLM:
         try:
             resp = self._client.chat.completions.create(
                 model=model,
-                messages=[
-                    {"role": "system", "content": system},
-                    {"role": "user",   "content": user},
-                ],
+                messages=msgs,
                 temperature=self.temperature,
                 max_tokens=self.max_tokens,
                 top_p=1.0,
@@ -230,10 +236,7 @@ class OpenAILLM:
         try:
             resp = self._client.chat.completions.create(
                 model=model,
-                messages=[
-                    {"role": "system", "content": system},
-                    {"role": "user",   "content": user},
-                ],
+                messages=msgs,
                 temperature=self.temperature,
                 max_tokens=self.max_tokens,
                 top_p=1.0,
@@ -249,14 +252,12 @@ class OpenAILLM:
             self._log({"phase": "json_object", "model": model, "error": str(e2)})
 
         try:
+            fallback_msgs = self._build_messages(model, f"{system}\nOutput ONLY one JSON object with key 'answer'.", user)
             resp = self._client.chat.completions.create(
                 model=model,
-                messages=[
-                    {"role": "system", "content": "Output ONLY one JSON object with key 'answer'."},
-                    {"role": "user",   "content": user},
-                ],
+                messages=fallback_msgs,
                 temperature=self.temperature,
-                max_tokens=self.max_tokens,   # ← 恢复！不要注释，否则可能返回空
+                max_tokens=self.max_tokens,
                 top_p=1.0,
                 stream=False,
             )

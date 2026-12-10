@@ -311,11 +311,14 @@ class AgentLLMConnector:
                 'Return ONLY:\n{"entities": ["<exact candidate>", "..."]}'
             )
 
-            messages = [{"role": "system", "content": sys},
-                        {"role": "user", "content": usr}]
+            call_model = os.environ.get("LLM_MODEL", "").strip() or agent.get("model") or self.model
+            if "gemma" in call_model.lower():
+                messages = [{"role": "user", "content": f"{sys}\n\n{usr}"}]
+            else:
+                messages = [{"role": "system", "content": sys},
+                            {"role": "user", "content": usr}]
 
             _throttle_until_available(messages, self.max_tokens)
-            call_model = os.environ.get("LLM_MODEL", "").strip() or agent.get("model") or self.model
             resp = self._client.chat.completions.create(
                 model=call_model,
                 messages=messages,

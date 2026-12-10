@@ -194,10 +194,17 @@ def parse_args():
     return args
 
 
+def _torch_load_compat(path: str):
+    try:
+        return torch.load(path, map_location="cpu", weights_only=False)
+    except TypeError:
+        return torch.load(path, map_location="cpu")
+
+
 def _load_ckpt_into_trainer(trainer: Trainer, ckpt_path: str):
     if not (ckpt_path and os.path.exists(ckpt_path)):
         raise FileNotFoundError(f"Checkpoint not found: {ckpt_path}")
-    ckpt = torch.load(ckpt_path, map_location="cpu")
+    ckpt = _torch_load_compat(ckpt_path)
     print(f"[eval_only] loading checkpoint from: {ckpt_path}")
 
     if "metadata" in ckpt:
@@ -212,6 +219,7 @@ def _load_ckpt_into_trainer(trainer: Trainer, ckpt_path: str):
             role_vocab=trainer.role_vocab,
             type_label_smoothing=trainer.args.type_label_smoothing,
             use_instance_norm=bool(trainer.args.use_instance_norm),
+            dataset_name=trainer.args.dataset,
         ).to(trainer.device)
         print("[eval_only] model rebuilt with ckpt metadata")
         if hasattr(trainer.model, "_type_vocab_list"):
@@ -381,7 +389,7 @@ def main():
     best_val_em = -1.0  # 仅用于展示
 
     if getattr(args, "resume", "") and os.path.exists(args.resume):
-        ckpt = torch.load(args.resume, map_location="cpu")
+        ckpt = _torch_load_compat(args.resume)
         print(f"[resume] loading checkpoint from: {args.resume}")
 
         if "metadata" in ckpt:
@@ -396,6 +404,7 @@ def main():
                 role_vocab=trainer.role_vocab,
                 type_label_smoothing=args.type_label_smoothing,
                 use_instance_norm=bool(args.use_instance_norm),
+                dataset_name=args.dataset,
             ).to(trainer.device)
             print("[resume] model rebuilt with ckpt metadata")
             if hasattr(trainer.model, "_type_vocab_list"):

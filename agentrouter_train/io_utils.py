@@ -8,7 +8,10 @@ from .text_utils import normalize_space
 from collections import defaultdict
 
 def load_pyg(pt_path: str) -> List[HeteroData]:
-    data = torch.load(pt_path, map_location="cpu")
+    try:
+        data = torch.load(pt_path, map_location="cpu", weights_only=False)
+    except TypeError:
+        data = torch.load(pt_path, map_location="cpu")
     return data
 
 def find_json_by_question(json_dir: str, question_text: str) -> Optional[str]:
