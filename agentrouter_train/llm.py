@@ -20,32 +20,47 @@ class OpenAILLM:
     """
 
     BACKBONE_MODEL_MAP: Dict[str, str] = {
-        "BACKBONE::mixtral_8x7b":     "mistralai/Mixtral-8x7B-Instruct-v0.1",
-        "BACKBONE::llama3_8b_lite":   "meta-llama/Meta-Llama-3-8B-Instruct-Lite",
-        "BACKBONE::qwen2p5_7b_turbo": "Qwen/Qwen2.5-7B-Instruct-Turbo",
-        "BACKBONE::gpt_oss_20b":      "openai/gpt-oss-20b",
+        "BACKBONE::qwen2p5_3b":  "Qwen/Qwen2.5-3B-Instruct",
+        "BACKBONE::llama3p2_3b": "meta-llama/Llama-3.2-3B-Instruct",
+        "BACKBONE::gemma2_2b":   "google/gemma-2-2b-it",
+        "BACKBONE::phi3p5_mini": "microsoft/Phi-3.5-mini-instruct",
     }
 
     def __init__(
         self,
-        model: str = "meta-llama/Llama-3.1-8B-Instruct",
+        model: str = "Qwen/Qwen2.5-3B-Instruct",
         temperature: float = 0.9,
-        max_tokens: int = 128,
+        max_tokens: int = 256,
         log_dir: str = "llm_logs",
         stream: bool = False,
         max_workers: int = 8,  # 新增：线程池并发度
     ):
         self.default_model = model
-        self.temperature = 0.9
-        self.max_tokens = max_tokens
+        self.temperature = float(temperature)
+        self.max_tokens = int(max_tokens)
         self.stream = bool(stream)
 
-        try:
-            from together import Together
-            api_key = os.environ.get("TOGETHER_API_KEY")
-            self._client = Together(api_key=api_key) if api_key else None
-        except Exception:
-            self._client = None
+        self._client = None
+        base_url = os.environ.get("OPENAI_BASE_URL", "").strip()
+        if base_url:
+            try:
+                from openai import OpenAI
+                api_key = os.environ.get("OPENAI_API_KEY", "").strip() or "EMPTY"
+                self._client = OpenAI(base_url=base_url, api_key=api_key)
+            except Exception:
+                self._client = None
+        elif os.environ.get("TOGETHER_API_KEY"):
+            try:
+                from together import Together
+                self._client = Together(api_key=os.environ.get("TOGETHER_API_KEY"))
+            except Exception:
+                self._client = None
+        elif os.environ.get("OPENAI_API_KEY"):
+            try:
+                from openai import OpenAI
+                self._client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
+            except Exception:
+                self._client = None
 
         os.makedirs(log_dir, exist_ok=True)
         self.log_dir = log_dir
@@ -179,7 +194,7 @@ class OpenAILLM:
                     {"role": "user",   "content": user},
                 ],
                 temperature=self.temperature,
-                max_tokens=3000,   # 一定要给，不要省略
+                max_tokens=self.max_tokens,
                 top_p=1.0,
                 stream=False,
             )
@@ -199,7 +214,7 @@ class OpenAILLM:
                     {"role": "user",   "content": user},
                 ],
                 temperature=self.temperature,
-                max_tokens=3000,
+                max_tokens=self.max_tokens,
                 top_p=1.0,
                 stream=False,
                 response_format={"type": "json_schema", "json_schema": self._json_schema_plain()},

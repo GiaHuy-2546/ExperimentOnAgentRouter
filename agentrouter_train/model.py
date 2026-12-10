@@ -33,8 +33,8 @@ class RouterGNN(nn.Module):
     """
 
     # Fixed vocabularies (can be overridden)
-    DEFAULT_BB_VOCAB   = ['gpt_oss_20b', 'llama3_8b_lite', 'mixtral_8x7b', 'qwen2p5_7b_turbo']  # 4
-    DEFAULT_ROLE_VOCAB = ['cot', 'mad', 'raw', 'react_reflect', 'sc', 'summary']                 # 6
+    DEFAULT_BB_VOCAB   = ['gemma2_2b', 'llama3p2_3b', 'phi3p5_mini', 'qwen2p5_3b']  # 4
+    DEFAULT_ROLE_VOCAB = ['cot', 'mad', 'raw', 'react_reflect', 'sc', 'summary']     # 6
 
     # Fallback type vocab (used only if dataset loading not provided)
     DEFAULT_TYPE_VOCAB = [

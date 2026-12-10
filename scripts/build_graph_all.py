@@ -15,6 +15,8 @@ def parse_args():
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", type=str, choices=["newsqa", "hotpotqa", "2wiki", "triviaqa"], default="hotpotqa")
     ap.add_argument("--split", type=str, default="validation")
+    ap.add_argument("--start", type=int, default=0)
+    ap.add_argument("--end", type=int, default=None)
     ap.add_argument("--limit", type=int, default=-1)
 
     ap.add_argument("--out_json", type=str, default="data/graphs_json")
@@ -54,8 +56,13 @@ def main():
     # Embedder
     embedder = None
     if args.embed:
-        dev = "mps"
-       
+        if torch.cuda.is_available():
+            dev = "cuda"
+        elif torch.backends.mps.is_available():
+            dev = "mps"
+        else:
+            dev = "cpu"
+
         embedder = HFBertEmbedder(
             model_name=args.embed_model,
             pooling=args.embed_pooling,
@@ -69,7 +76,7 @@ def main():
     agents = load_agents(getattr(args, "agents_cfg", None) or None)
 
     # Data loading (normalized to list[dict]: id/question/context/answer)
-    ds_list = load_data_samples(task=args.task, split=args.split,start=100,end=200,
+    ds_list = load_data_samples(task=args.task, split=args.split, start=args.start, end=args.end,
                                 max_samples=(args.limit if args.limit and args.limit > 0 else 10**9))
 
 

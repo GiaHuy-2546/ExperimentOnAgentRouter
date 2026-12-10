@@ -5,59 +5,59 @@ from typing import List, Dict, Any, Optional, Tuple, Set
 from openai import OpenAI
 
 # =========================
-# Backbones × Strategies → 24 agents (all use OpenAI)
+# Backbones × Strategies → 24 agents (OpenAI / OpenAI-compatible vLLM)
 # =========================
 BACKBONES: List[Dict[str, Any]] = [
     {
-        "bb_id": "BACKBONE::mixtral_8x7b",
+        "bb_id": "BACKBONE::qwen2p5_3b",
         "provider": "openai",
-        "model": "gpt-4o-mini",
+        "model": "Qwen/Qwen2.5-3B-Instruct",
         "ctx": 32000,
         "desc": (
             "Behavioral profile for emulation:\n"
-            "- Architecture: Sparse Mixture-of-Experts (8 experts, top-2 routing)\n"
-            "- Priorities: long-context multi-hop recall; pick minimal BRIDGE entities that reduce hop length\n"
-            "- Style: concise, schema-faithful; avoid redundancy; high precision on question-linked nodes\n"
-            "- Risk control: resist OOD names; prefer edges with clear relation support"
+            "- Architecture: Qwen 2.5 3B instruction-tuned (RoPE, SwiGLU, RMSNorm)\n"
+            "- Priorities: coverage-first then deduplicate; strong structured JSON adherence\n"
+            "- Style: crisp structured outputs; emphasize relation-linked tags\n"
+            "- Risk control: prefer candidates that appear in both question-hits and relation hubs"
         )
     },
     {
-        "bb_id": "BACKBONE::llama3_8b_lite",
+        "bb_id": "BACKBONE::llama3p2_3b",
         "provider": "openai",
-        "model": "gpt-4o-mini",
-        "ctx": 8000,
+        "model": "meta-llama/Llama-3.2-3B-Instruct",
+        "ctx": 128000,
         "desc": (
             "Behavioral profile for emulation:\n"
-            "- Architecture: Llama 3 family, 8B instruction-tuned\n"
+            "- Architecture: Llama 3.2 family, 3B instruction-tuned\n"
             "- Priorities: strict instruction following; stable low-latency selection\n"
             "- Style: exact schema output; prioritize entities explicitly mentioned in the question\n"
             "- Risk control: zero hallucinations; drop any candidate not in the provided list"
         )
     },
     {
-        "bb_id": "BACKBONE::gpt_oss_20b",
+        "bb_id": "BACKBONE::gemma2_2b",
         "provider": "openai",
-        "model": "gpt-4o-mini",
-        "ctx": 128000,
+        "model": "google/gemma-2-2b-it",
+        "ctx": 8192,
         "desc": (
             "Behavioral profile for emulation:\n"
-            "- Architecture: open-weight 20B reasoning model\n"
-            "- Priorities: deep but auditably concise planning distilled to final list\n"
-            "- Style: structured, verifiable selection; prefer entities with strongest direct support\n"
-            "- Risk control: aggressively reject invented names; if tie, choose more general bridge"
+            "- Architecture: Gemma 2 2B instruction-tuned (sliding window + global attention)\n"
+            "- Priorities: concise multi-hop recall; pick minimal bridge entities\n"
+            "- Style: schema-faithful, avoid redundancy; high precision on question-linked nodes\n"
+            "- Risk control: resist OOD names; prefer edges with clear relation support"
         )
     },
     {
-        "bb_id": "BACKBONE::qwen2p5_7b_turbo",
+        "bb_id": "BACKBONE::phi3p5_mini",
         "provider": "openai",
-        "model": "gpt-4o-mini",
-        "ctx": 32000,
+        "model": "microsoft/Phi-3.5-mini-instruct",
+        "ctx": 128000,
         "desc": (
             "Behavioral profile for emulation:\n"
-            "- Architecture: modern 7B (RoPE, SwiGLU, RMSNorm), instruction-optimized\n"
-            "- Priorities: coverage-first then deduplicate; cost-efficient long-context handling\n"
-            "- Style: crisp structured outputs; emphasize relation-linked tags\n"
-            "- Risk control: prefer candidates that appear in both question-hits and relation hubs"
+            "- Architecture: Phi-3.5-mini 3.8B reasoning-optimized instruction model\n"
+            "- Priorities: deep, concise logical planning distilled to final entity list\n"
+            "- Style: structured, verifiable selection; prefer entities with strongest direct support\n"
+            "- Risk control: aggressively reject invented names; if tie, choose more general bridge"
         )
     },
 ]
@@ -242,13 +242,17 @@ def _throttle_until_available(messages: List[Dict[str, str]], max_tokens: int) -
             return
         time.sleep(0.05)
 
-# Global singleton client (reduce object and memory overhead)
-_CLIENT_SINGLETON: Optional[OpenAI] = OpenAI() if os.environ.get("OPENAI_API_KEY") else None
+# Global singleton client (supports OpenAI or OpenAI-compatible local server via OPENAI_BASE_URL)
+_BASE_URL = os.environ.get("OPENAI_BASE_URL", "").strip() or None
+_API_KEY = os.environ.get("OPENAI_API_KEY", "").strip() or ("EMPTY" if _BASE_URL else "")
+_CLIENT_SINGLETON: Optional[OpenAI] = (
+    OpenAI(base_url=_BASE_URL, api_key=_API_KEY) if (_BASE_URL or _API_KEY) else None
+)
 
 class AgentLLMConnector:
     def __init__(self, use_llm: bool = True, temperature: float = 0.0, max_tokens: int = 400):
-        self.use_llm = bool(use_llm) and bool(os.environ.get("OPENAI_API_KEY"))
-        self.model = "gpt-4o-mini"
+        self.use_llm = bool(use_llm) and (_CLIENT_SINGLETON is not None)
+        self.model = os.environ.get("LLM_MODEL", "").strip() or "gpt-4o-mini"
         self.temperature = temperature
         self.max_tokens = max_tokens
         self._client = _CLIENT_SINGLETON if self.use_llm else None
@@ -311,8 +315,9 @@ class AgentLLMConnector:
                         {"role": "user", "content": usr}]
 
             _throttle_until_available(messages, self.max_tokens)
+            call_model = os.environ.get("LLM_MODEL", "").strip() or agent.get("model") or self.model
             resp = self._client.chat.completions.create(
-                model=self.model,
+                model=call_model,
                 messages=messages,
                 temperature=self.temperature,
                 max_tokens=self.max_tokens,

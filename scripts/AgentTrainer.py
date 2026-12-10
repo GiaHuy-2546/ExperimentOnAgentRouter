@@ -13,8 +13,11 @@ import threading
 
 from torch_geometric.data import HeteroData
 
-# Presence check only (no runtime dependency on this symbol)
-from together import Together as _Check  # noqa: F401
+# Optional Together presence check (not required when using OpenAI-compatible/vLLM endpoint)
+try:
+    from together import Together as _Check  # noqa: F401
+except ImportError:
+    _Check = None
 
 from agentrouter_train import OpenAILLM
 from agentrouter_train import RouterGNN
