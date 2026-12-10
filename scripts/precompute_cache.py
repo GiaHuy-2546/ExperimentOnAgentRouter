@@ -100,7 +100,7 @@ async def main_async(args):
         jobs = []
         job_agents = []
         for ag in agent_names:
-            if bb_filter and f"BACKBONE::{bb_filter}::" not in ag.lower():
+            if bb_filter and f"backbone::{bb_filter}::" not in ag.lower():
                 continue
             ck = f"{q_hash}::{ag}"
             if ck in seen_keys:
