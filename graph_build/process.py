@@ -4,7 +4,7 @@ from typing import Any
 from tqdm import tqdm
 
 from .agents import AgentLLMConnector
-from .utils import md5
+from .utils import md5, normalize_space
 from .pyg_utils import embed_nodes, to_hetero
 from .builders import build_graph_qa
 
@@ -80,6 +80,15 @@ def process_dataset_parallel(ds, args, nlp, embedder, agents, max_workers: int =
             exid = int(exid_raw)
         except Exception:
             exid = idx + 1  # fallback
+        q_norm = normalize_space(sample.get("question", ""))
+        seq = f"{exid:06d}"
+        existing_path = os.path.join(args.out_json, f"{seq}_{md5(q_norm)}.graph.json")
+        if q_norm and os.path.isfile(existing_path):
+            with open(existing_path, "r", encoding="utf-8") as rf:
+                g = json.load(rf)
+            emb_map = embed_nodes(embedder if getattr(args, "embed", 1) else None, g, dim_hash=getattr(args, "hash_dim", 256))
+            data_obj = to_hetero(g, emb_map)
+            return idx, exid, g, data_obj
         g, data_obj = _build_one_sample(sample, args, nlp, embedder, agents)
         return idx, exid, g, data_obj
 
