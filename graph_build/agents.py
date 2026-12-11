@@ -275,10 +275,10 @@ class AgentLLMConnector:
             f"is_qhit={int(entity_meta.get(n, {}).get('is_qhit',0))}, "
             f"is_support={int(entity_meta.get(n, {}).get('is_support',0))}"
             for n in entity_names
-        )[:20000]
+        )[:8000]
         rel_block = "" if not rel_triples else "\n".join(
-            f"{s} --{r}--> {t}" for (s, r, t) in rel_triples[:800]
-        )
+            f"{s} --{r}--> {t}" for (s, r, t) in rel_triples[:150]
+        )[:3000]
 
         # ---- LLM path via OpenAI (synchronous) ----
         if self.use_llm and self._client is not None:

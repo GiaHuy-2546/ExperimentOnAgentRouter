@@ -151,7 +151,7 @@ def build_graph_qa(
         rel_triples_for_prompt=rel_triples_for_prompt,
         add_edge_fn=lambda a,b,rel,frozen: add(a,b,rel,frozen),
         # You control in-sample agent concurrency:
-        max_agent_workers=4,   # ← change this; e.g. set to 8
+        max_agent_workers=12,   # ← change this; e.g. set to 8 or 12 for vLLM
     )
     agent_entity_num = sum(len(v) for v in agent_entity_links.values())
 
