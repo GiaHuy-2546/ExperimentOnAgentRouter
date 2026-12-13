@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 """
 Lightweight OpenAI-compatible server using HuggingFace `transformers` + FastAPI/uvicorn.
-Used as a fallback on T4 GPUs where vLLM's Triton kernel hits 64KB shared memory limit (e.g. Gemma 2 in float32).
+Supports multi-GPU data parallelism: automatically loads one model replica per CUDA GPU
+(e.g. cuda:0 and cuda:1 on Kaggle T4 x2) and dispatches concurrent requests across all GPUs.
 """
 import argparse
-import threading
+import queue
 import torch
 import uvicorn
 from fastapi import FastAPI
@@ -13,10 +14,9 @@ from typing import List, Dict, Any, Optional
 from transformers import AutoTokenizer, AutoModelForCausalLM
 
 app = FastAPI()
-_model = None
+_worker_pool: "queue.Queue" = queue.Queue()
 _tokenizer = None
 _model_id = ""
-_lock = threading.Lock()
 
 
 class ChatRequest(BaseModel):
@@ -44,8 +44,9 @@ def chat_completions(req: ChatRequest):
     max_new = max(1, int(req.max_tokens or 256))
     temp = float(req.temperature or 0.0)
 
-    with _lock:
-        inputs = _tokenizer(prompt_text, return_tensors="pt").to(_model.device)
+    model, dev = _worker_pool.get()
+    try:
+        inputs = _tokenizer(prompt_text, return_tensors="pt").to(dev)
         in_len = inputs["input_ids"].shape[1]
         gen_kwargs = {
             "max_new_tokens": max_new,
@@ -59,9 +60,11 @@ def chat_completions(req: ChatRequest):
             gen_kwargs["do_sample"] = False
 
         with torch.inference_mode():
-            out_ids = _model.generate(**inputs, **gen_kwargs)
+            out_ids = model.generate(**inputs, **gen_kwargs)
         gen_ids = out_ids[0][in_len:]
         text = _tokenizer.decode(gen_ids, skip_special_tokens=True).strip()
+    finally:
+        _worker_pool.put((model, dev))
 
     return {
         "id": "chatcmpl-hf",
@@ -72,7 +75,7 @@ def chat_completions(req: ChatRequest):
 
 
 def main():
-    global _model, _tokenizer, _model_id
+    global _tokenizer, _model_id
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", type=str, required=True)
     ap.add_argument("--port", type=int, default=8000)
@@ -84,13 +87,21 @@ def main():
     torch_dtype = dtype_map.get(args.dtype, torch.float32)
 
     _tokenizer = AutoTokenizer.from_pretrained(_model_id)
-    _model = AutoModelForCausalLM.from_pretrained(
-        _model_id,
-        torch_dtype=torch_dtype,
-        device_map="auto",
-        attn_implementation="eager",
-    )
-    _model.eval()
+
+    n_gpus = torch.cuda.device_count() if torch.cuda.is_available() else 0
+    devices = [f"cuda:{i}" for i in range(n_gpus)] if n_gpus > 0 else ["cpu"]
+    print(f"[HF Server] Loading {_model_id} ({args.dtype}) onto {len(devices)} device(s): {devices}")
+
+    for dev in devices:
+        m = AutoModelForCausalLM.from_pretrained(
+            _model_id,
+            torch_dtype=torch_dtype,
+            attn_implementation="eager",
+        ).to(dev)
+        m.eval()
+        _worker_pool.put((m, dev))
+        print(f"[HF Server] Replica ready on {dev}")
+
     uvicorn.run(app, host="0.0.0.0", port=args.port, log_level="warning")
 
 
