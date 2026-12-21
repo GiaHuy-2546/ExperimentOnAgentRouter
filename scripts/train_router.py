@@ -6,6 +6,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 import os, re, json, time, glob, argparse, math, random, asyncio
 from typing import Dict, Any, List, Tuple, Optional
 
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -107,6 +108,8 @@ def parse_args():
     parser.add_argument("--test_json_dir", type=str, default="data/2wiki_test_json")
 
     # training hparams
+    parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducible training")
+    parser.add_argument("--cache_path", type=str, default="", help="Optional shared agent_answers_cache.jsonl path")
     parser.add_argument("--lr", type=float, default=1e-4)
     parser.add_argument("--layers", type=int, default=2)
     parser.add_argument("--hid_dim", type=int, default=128)
@@ -137,8 +140,8 @@ def parse_args():
                         help="(reserved) Encourage high entropy among roles within the same backbone")
 
     # eval top-k
-    parser.add_argument("--topk_eval", type=int, default=3,
-                        help="Use top-k agents (by prob) to aggregate answers during validation/test")
+    parser.add_argument("--topk_eval", type=int, default=24,
+                        help="Use top-k agents (by prob) to aggregate answers during validation/test (paper default: 24)")
 
     parser.add_argument(
                         "--dataset",
@@ -147,7 +150,7 @@ def parse_args():
                         default=None,
                         help="Select dataset to load type vocab from prompts/{dataset}.json; if None, use DEFAULT_TYPE_VOCAB.")
     # checkpoint
-    parser.add_argument("--resume", type=str, default="runs/2wiki/router.ckpt.pt",
+    parser.add_argument("--resume", type=str, default="",
                         help="Path to checkpoint to resume or evaluate")
 
     # eval control
@@ -194,6 +197,17 @@ def parse_args():
     return args
 
 
+def set_seed(seed: int):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+    if hasattr(torch.backends, "cudnn"):
+        torch.backends.cudnn.deterministic = True
+        torch.backends.cudnn.benchmark = False
+
+
 def _torch_load_compat(path: str):
     try:
         return torch.load(path, map_location="cpu", weights_only=False)
@@ -234,6 +248,8 @@ def _load_ckpt_into_trainer(trainer: Trainer, ckpt_path: str):
 
 def main():
     args = parse_args()
+    set_seed(int(args.seed))
+    print(f"[Seed] Fixed random seed = {args.seed}")
     os.makedirs(args.out_dir, exist_ok=True)
 
     # Build Trainer (loads train graphs)
@@ -258,7 +274,7 @@ def main():
     print(f"[JSON dirs] train={args.json_dir} | val={args.val_json_dir} | test={args.test_json_dir}")
 
     # ====================== EVAL ONLY ======================
-    # -------- Eval-only: run top-1..top-24 sweeps and write results --------
+    # -------- Eval-only: single-pass top-1..top-24 sweep + per-agent metrics --------
     if args.eval_only:
         if not (args.resume and os.path.exists(args.resume)):
             raise FileNotFoundError(f"[eval_only] checkpoint not found: {args.resume}")
@@ -268,115 +284,35 @@ def main():
         if os.path.exists(topk_results_path):
             os.remove(topk_results_path)
 
-        print(f"[eval_only] Running top-k sweep (1..24) for split={args.eval_split}")
-        original_topk = args.topk_eval
+        print(f"[eval_only] Running single-pass top-k sweep (1..24) for split={args.eval_split}")
+        ks = list(range(1, 25))
+        allow_llm = bool(args.eval_allow_llm)
 
-        def _collect_selected_agents(split: str, k: int):
-            # Read the evaluation logs to aggregate selected agent names (frequency based)
-            if split == "val":
-                paths = [trainer.val_correct_log, trainer.val_incorrect_log]
-            else:
-                paths = [trainer.test_correct_log, trainer.test_incorrect_log]
-            freq = Counter()
-            for p in paths:
-                if not os.path.exists(p):
-                    continue
-                with open(p, "r", encoding="utf-8") as f:
-                    for line in f:
-                        try:
-                            rec = json.loads(line)
-                            for ag in rec.get("selected_agents", []):
-                                freq[ag] += 1
-                        except Exception:
-                            continue
-            if not freq:
-                return []
-            # Sort by count desc then name for stability
-            ordered = sorted(freq.items(), key=lambda x: (-x[1], x[0]))
-            return [a for a, _ in ordered[:k]]
-
-        # 计算每个 agent 在测试集上的整体表现（EM/F1），以百分比两位小数输出
-        def _compute_test_agent_metrics() -> List[Dict[str, Any]]:
-            sums_em = Counter()
-            sums_f1 = Counter()
-            n_eval = 0
-            agent_order: List[str] = []
-
-            pbar_agents = tqdm(range(len(test_graphs)), desc="Per-agent metrics[test]")
-            for idx in pbar_agents:
-                data = test_graphs[idx].to(trainer.device)
-                agent_names = trainer._agent_list(data)
-                if not agent_order:
-                    agent_order = list(agent_names)
-
-                q_text = getattr(data, "question_text", None)
-                gold = getattr(data, "answer_text", None)
-                if not isinstance(q_text, str) or not isinstance(gold, str):
-                    continue
-                q_md5 = trainer._qid_md5(q_text)
-                gjson = trainer._get_graph_json(args.test_json_dir, q_text)
-                if gjson is None:
-                    continue
-
-                all_answers = trainer._answers_for_agents_parallel(
-                    gjson, agent_names, q_text, q_md5, allow_new_llm=True
-                )
-
-                for ag in agent_names:
-                    ans = all_answers.get(ag, "")
-                    sums_em[ag] += exact_match(ans, gold)
-                    sums_f1[ag] += f1_score(ans, gold)
-                n_eval += 1
-
-            def pct(x: float) -> float:
-                # 转为百分比并保留两位小数，例如 0.67005 -> 67.01
-                return round(x * 100.0 + 1e-12, 2)
-
-            metrics: List[Dict[str, Any]] = []
-            denom = max(n_eval, 1)
-            for ag in (agent_order or list(sums_em.keys())):
-                em = pct(sums_em[ag] / denom)
-                f1 = pct(sums_f1[ag] / denom)
-                metrics.append({"agent_id": ag, "EM": em, "F1": f1})
-            return metrics
-
-        # 在 eval-only 下，如果没有答案 cache 则主动调用 LLM 获取答案（与 train/eval 一致）
         with open(topk_results_path, "a", encoding="utf-8") as f:
-            for k in range(1, 25):
-                args.topk_eval = k
-                # Val
-                if args.eval_split in ("val", "both"):
-                    val_em, val_f1 = trainer.evaluate(
-                        val_graphs, args.val_json_dir, split_name="val",
-                        allow_new_llm=True
-                    )
-                    val_agents = _collect_selected_agents("val", k)
-                    rec = {"split": "val", "topk": k, "EM": val_em, "F1": val_f1, "agents": val_agents}
+            if args.eval_split in ("val", "both"):
+                val_recs, _ = trainer.evaluate_topk_sweep(
+                    val_graphs, args.val_json_dir, ks=ks, split_name="val", allow_new_llm=allow_llm
+                )
+                for rec in val_recs:
                     f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-                    print(f"[eval_only][val] topk={k} EM={val_em:.4f} F1={val_f1:.4f} agents={val_agents}")
-                # Test
-                if args.eval_split in ("test", "both"):
-                    test_em, test_f1 = trainer.evaluate(
-                        test_graphs, args.test_json_dir, split_name="test",
-                        allow_new_llm=True
-                    )
-                    test_agents = _collect_selected_agents("test", k)
-                    rec = {"split": "test", "topk": k, "EM": test_em, "F1": test_f1, "agents": test_agents}
-                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-                    print(f"[eval_only][test] topk={k} EM={test_em:.4f} F1={test_f1:.4f} agents={test_agents}")
+                    print(f"[eval_only][val] topk={rec['topk']} EM={rec['EM']:.4f} F1={rec['F1']:.4f}")
 
-            # 追加写入：24 个 agent 在测试集上的整体表现（百分比两位小数）
             if args.eval_split in ("test", "both"):
-                per_agent_metrics = _compute_test_agent_metrics()
+                test_recs, per_agent_metrics = trainer.evaluate_topk_sweep(
+                    test_graphs, args.test_json_dir, ks=ks, split_name="test", allow_new_llm=allow_llm
+                )
+                for rec in test_recs:
+                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                    print(f"[eval_only][test] topk={rec['topk']} EM={rec['EM']:.4f} F1={rec['F1']:.4f}")
+
                 rec_agents = {
                     "split": "test",
                     "topk": "per_agent",
-                    "per_agent_metrics": per_agent_metrics  # EM/F1 已是百分比两位小数
+                    "per_agent_metrics": per_agent_metrics,
                 }
                 f.write(json.dumps(rec_agents, ensure_ascii=False) + "\n")
                 print(f"[eval_only][test] per-agent metrics written ({len(per_agent_metrics)} agents).")
 
-        args.topk_eval = original_topk
         print(f"[eval_only] Sweep results written to: {topk_results_path}")
         return
 
@@ -493,11 +429,13 @@ def main():
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
     print(f"[DONE] Training finished. Best VAL F1={best_val_f1:.4f} (EM={best_val_em:.4f}) @ epoch {best_val_epoch}.")
+    if os.path.exists(ckpt_path):
+        _load_ckpt_into_trainer(trainer, ckpt_path)
     final_test_em, final_test_f1 = trainer.evaluate(
         test_graphs, args.test_json_dir, split_name="test",
         allow_new_llm=bool(args.eval_allow_llm)
     )
-    print(f"[FINAL TEST] EM={final_test_em:.4f} F1={final_test_f1:.4f}")
+    print(f"[FINAL TEST (best-val ckpt @ ep {best_val_epoch})] EM={final_test_em:.4f} F1={final_test_f1:.4f}")
 
 
 

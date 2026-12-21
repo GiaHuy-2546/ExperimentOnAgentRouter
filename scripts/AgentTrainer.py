@@ -142,7 +142,8 @@ class Trainer:
 
         # Cache / logs
         os.makedirs(args.out_dir, exist_ok=True)
-        self.cache_path = os.path.join(args.out_dir, "agent_answers_cache.jsonl")
+        custom_cache = str(getattr(args, "cache_path", "") or "").strip()
+        self.cache_path = custom_cache if custom_cache else os.path.join(args.out_dir, "agent_answers_cache.jsonl")
         self.correct_log = os.path.join(args.out_dir, "correct_train.jsonl")
         self.incorrect_log = os.path.join(args.out_dir, "incorrect_train.jsonl")
         self.val_correct_log = os.path.join(args.out_dir, "correct_val.jsonl")
@@ -196,9 +197,12 @@ class Trainer:
         return [str(x) for x in (getattr(data, "agent_names", []) or [])]
 
     # -------- aggregation & targets --------
+    _INVALID_VOTE_ANSWERS = {"", "no answer", "unanswerable"}
+
     def _aggregate_answers(self, agent_answers: Dict[str, str], probs: Dict[str, float]) -> str:
         """
         Weighted voting by agent probability over canonicalized answers.
+        Excludes system error/fallback placeholders ('No answer', 'unanswerable').
         Returns the most frequent raw answer of the winning bucket.
         """
         buckets = defaultdict(float)
@@ -207,6 +211,8 @@ class Trainer:
             if not isinstance(ans, str) or not ans.strip():
                 continue
             key = canon_for_match(ans)
+            if key in self._INVALID_VOTE_ANSWERS:
+                continue
             buckets[key] += float(probs.get(ag, 0.0))
             raw_map[key].append(ans)
 
@@ -353,6 +359,11 @@ class Trainer:
 
         return out
 
+    def _needs_graph_json(self, agent_names: List[str], q_md5: str, allow_new_llm: bool) -> bool:
+        if (not allow_new_llm) or (not self.use_llm):
+            return False
+        return any(f"{q_md5}::{ag}" not in self.cache for ag in agent_names)
+
     def _answers_for_agents_parallel(self, *args, **kwargs) -> Dict[str, str]:
         """
         Adapter for the old name: internally uses the asyncio version.
@@ -399,9 +410,11 @@ class Trainer:
                 continue
             q_md5  = self._qid_md5(q_text)
 
-            gjson = self._get_graph_json(json_dir, q_text)
-            if gjson is None:
-                continue
+            gjson = None
+            if self._needs_graph_json(agent_names, q_md5, allow_new_llm=True):
+                gjson = self._get_graph_json(json_dir, q_text)
+                if gjson is None:
+                    continue
 
             # get all agents' answers -> build soft targets
             agent_answers = self._answers_for_agents_parallel(
@@ -522,9 +535,11 @@ class Trainer:
                 continue
             q_md5  = self._qid_md5(q_text)
 
-            gjson = self._get_graph_json(json_dir, q_text)
-            if gjson is None:
-                continue
+            gjson = None
+            if self._needs_graph_json(agent_names, q_md5, allow_new_llm=allow_new_llm):
+                gjson = self._get_graph_json(json_dir, q_text)
+                if gjson is None:
+                    continue
 
             all_agent_answers = self._answers_for_agents_parallel(
                 gjson, agent_names, q_text, q_md5, allow_new_llm=allow_new_llm
@@ -576,3 +591,100 @@ class Trainer:
         avg_f1 = total_f1 / max(n_eval, 1)
         print(f"[Eval/{split_name}] EM={avg_em:.3f} F1={avg_f1:.3f} topk={getattr(self.args, 'topk_eval', 0)}")
         return avg_em, avg_f1
+
+    @torch.no_grad()
+    def evaluate_topk_sweep(
+        self,
+        graphs: List[HeteroData],
+        json_dir: str,
+        ks: List[int],
+        split_name: str = "test",
+        allow_new_llm: bool = False,
+    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        """
+        Single-pass evaluation across all k in `ks` plus per-agent metrics.
+        Avoids 24x redundant GNN forward passes and disk I/O during --eval_only.
+        """
+        self.model.eval()
+        cached_rows: List[Dict[str, Any]] = []
+        sums_em = Counter()
+        sums_f1 = Counter()
+        agent_order: List[str] = []
+
+        for idx in tqdm(range(len(graphs)), desc=f"ForwardOnce[{split_name}]"):
+            data = graphs[idx].to(self.device)
+            out = self.model(data)
+            logits = out["logits"] if isinstance(out, dict) else out
+            probs = F.softmax(logits, dim=-1).detach().cpu().tolist()
+            agent_names = self._agent_list(data)
+            assert len(agent_names) == len(probs), "Agent names mismatch with logits size."
+            if not agent_order:
+                agent_order = list(agent_names)
+
+            q_text = getattr(data, "question_text", None)
+            gold = getattr(data, "answer_text", None)
+            if not isinstance(q_text, str) or not isinstance(gold, str):
+                continue
+            q_md5 = self._qid_md5(q_text)
+
+            gjson = None
+            if self._needs_graph_json(agent_names, q_md5, allow_new_llm=allow_new_llm):
+                gjson = self._get_graph_json(json_dir, q_text)
+                if gjson is None:
+                    continue
+
+            all_answers = self._answers_for_agents_parallel(
+                gjson, agent_names, q_text, q_md5, allow_new_llm=allow_new_llm
+            )
+            for ag in agent_names:
+                ans = all_answers.get(ag, "")
+                sums_em[ag] += exact_match(ans, gold)
+                sums_f1[ag] += f1_score(ans, gold)
+
+            order_idx = sorted(range(len(agent_names)), key=lambda i: (-float(probs[i]), i))
+            cached_rows.append({
+                "gold": gold,
+                "agent_names": agent_names,
+                "probs": probs,
+                "order_idx": order_idx,
+                "answers": all_answers,
+            })
+
+        n_eval = len(cached_rows)
+        denom = max(n_eval, 1)
+        sweep_records: List[Dict[str, Any]] = []
+        for k_req in ks:
+            total_em, total_f1 = 0.0, 0.0
+            freq = Counter()
+            for row in cached_rows:
+                agent_names = row["agent_names"]
+                A = len(agent_names)
+                k = A if (k_req <= 0 or k_req > A) else int(k_req)
+                sel_idx = row["order_idx"][:k]
+                sel_agents = [agent_names[i] for i in sel_idx]
+                for ag in sel_agents:
+                    freq[ag] += 1
+                probs_topk = {agent_names[i]: float(row["probs"][i]) for i in sel_idx}
+                ans_topk = {ag: row["answers"].get(ag, "") for ag in sel_agents}
+                pred = self._aggregate_answers(ans_topk, probs_topk)
+                total_em += exact_match(pred, row["gold"])
+                total_f1 += f1_score(pred, row["gold"])
+
+            ordered_agents = sorted(freq.items(), key=lambda x: (-x[1], x[0]))
+            sweep_records.append({
+                "split": split_name,
+                "topk": int(k_req),
+                "EM": total_em / denom,
+                "F1": total_f1 / denom,
+                "agents": [a for a, _ in ordered_agents[: int(k_req)]],
+            })
+
+        per_agent_metrics: List[Dict[str, Any]] = []
+        for ag in (agent_order or list(sums_em.keys())):
+            per_agent_metrics.append({
+                "agent_id": ag,
+                "EM": round((sums_em[ag] / denom) * 100.0 + 1e-12, 2),
+                "F1": round((sums_f1[ag] / denom) * 100.0 + 1e-12, 2),
+            })
+
+        return sweep_records, per_agent_metrics

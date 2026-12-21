@@ -70,6 +70,11 @@ def extract_entities_and_semantic_edges(nlp, text: str, max_entities=800, max_pe
         inc_edges: [(a, rel, "inc:src"), (rel, b, "inc:tgt"), ...]
         triples_for_prompt: [(a, rel, b), ...] for LLM prompting
     """
+    doc = nlp(text)
+    return extract_entities_and_semantic_edges_from_doc(doc, max_entities=max_entities, max_per_pair=max_per_pair)
+
+
+def extract_entities_and_semantic_edges_from_doc(doc, max_entities=800, max_per_pair: int = 1):
     import re
     from collections import defaultdict
 
@@ -77,8 +82,6 @@ def extract_entities_and_semantic_edges(nlp, text: str, max_entities=800, max_pe
         rel = (rel or "").strip().lower()
         rel = re.sub(r"\s+", " ", rel)
         return rel or "dep:related"
-
-    doc = nlp(text)
 
     # === Entity extraction (consistent with original logic) ===
     ents = []

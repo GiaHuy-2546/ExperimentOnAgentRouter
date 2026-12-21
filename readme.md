@@ -21,10 +21,15 @@ Kết hợp với **6 chiến lược tác tử** (`raw`, `cot`, `sc`, `mad`, `r
 * `agentrouter_train/` — Kiến trúc `RouterGNN` (`HGTConv`), hàm loss KL, tiện ích LLM & đánh giá EM/F1
 * `prompts/` — Cấu hình 24 agent (`roles.json`) và `type_vocab` theo từng bộ dữ liệu
 * `scripts/` — Các script chạy chính:
-  * `build_graph_all.py`: Xây dựng đồ thị JSON & `.pt`
-  * `precompute_cache.py`: Sinh cache câu trả lời theo từng backbone (hỗ trợ chạy tuần tự từng model trên Kaggle)
-  * `train_router.py` & `AgentTrainer.py`: Huấn luyện và đánh giá `RouterGNN`
-* `kaggle_run.ipynb` — Notebook chạy end-to-end trên Kaggle
+  * `build_graph_all.py`: Xây dựng đồ thị JSON & `.pt` (hỗ trợ `--overwrite` và `--llm_model`)
+  * `enrich_question_type.py` & `enrich_question_type_llm.py`: Gán nhãn `question type` (không rò rỉ đáp án)
+  * `reembed_json_to_pt.py`: Embed BERT và đóng gói `.pt` kèm `question_type`
+  * `precompute_cache.py`: Sinh cache câu trả lời theo từng backbone (hỗ trợ `--retry_bad` và báo cáo health-check)
+  * `hf_openai_server.py`: Server OpenAI-compatible cho Gemma 2 trên T4 (hỗ trợ JSON schema prefill + multi-GPU)
+  * `train_router.py` & `AgentTrainer.py`: Huấn luyện (`--seed`, `--shuffle`, `--cache_path`) và đánh giá `RouterGNN`
+  * `eval_baselines.py`: Tính 5 mốc đối chứng (`Average`, `Majority Vote`, `Best LLM`, `Best Agent`, `Oracle`) và tổng hợp `mean ± std` nhiều seed
+* `kaggle_baseline.ipynb` — Notebook chạy mốc **Baseline hoàn chỉnh** end-to-end trên Kaggle (khuyến nghị)
+* `BASELINE_NOTES.md` — Tóm tắt thay đổi Baseline và ranh giới cho pha Upgrade / Apply Tiếng Việt
 
 ---
 
@@ -42,13 +47,13 @@ python -m spacy download en_core_web_trf
 
 ---
 
-## Chạy nhanh trên Kaggle
+## Chạy nhanh trên Kaggle (T4 x2, limit 12h)
 
 1. Đẩy repo lên GitHub (file `.gitignore` đã loại trừ `.venv/`, `data/`, `runs/`, `*.pt`, `*.jsonl`).
-2. Mở notebook [kaggle_run.ipynb](kaggle_run.ipynb) trên Kaggle (bật GPU **T4 x2** và **Internet**), điền URL repo GitHub của bạn và chạy lần lượt các cell:
-   * **Phase 1:** Chạy `scripts/build_graph_all.py` tạo đồ thị `train` (500), `val` (100), `test` (100).
-   * **Phase 2:** Chạy `scripts/precompute_cache.py` qua vLLM tuần tự từng backbone (`qwen2p5_3b` $\rightarrow$ `llama3p2_3b` $\rightarrow$ `gemma2_2b` $\rightarrow$ `phi3p5_mini`) để ghi vào `agent_answers_cache.jsonl`.
-   * **Phase 3:** Chạy `scripts/train_router.py` để huấn luyện `RouterGNN` từ cache và đánh giá với `topk_eval` (`3, 5, 10, 24`).
+2. Mở hoặc push notebook [kaggle_baseline.ipynb](kaggle_baseline.ipynb) lên Kaggle (bật GPU **T4 x2** và **Internet**):
+   * **Bước xác thực (`RUN_MODE = "TEST"`, ~12–18 phút):** Chạy thử 20 mẫu (12 train / 4 val / 4 test), 2 seeds, đủ cả 4 backbone để kiểm tra 0 lỗi và xem bảng dự phóng ETA thực tế cho `FULL`.
+   * **Bước chạy chính thức (`RUN_MODE = "FULL"`):** Khuyến nghị chạy **2 datasets/session 12h** (~5–6 giờ/session): Session 1 `["hotpotqa", "newsqa"]`, Session 2 `["2wiki", "triviaqa"]`.
+   * Pipeline tối ưu cho T4 x2: spaCy GPU pre-extract $\rightarrow$ vLLM **DP=2** (`cuda:0:8000` & `cuda:1:8001`, `--enable-prefix-caching`) $\rightarrow$ Gemma 2 micro-batch 2 GPU (`hf_openai_server.py`) $\rightarrow$ chunked cache precompute $\rightarrow$ 3-seed training + single-pass `K=1..24` $\rightarrow$ `eval_baselines.py`.
 
 ---
 

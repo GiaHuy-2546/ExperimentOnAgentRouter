@@ -34,7 +34,7 @@ def _materialize(ds_obj):
 
 
 # ----------------- Single-sample graph construction (synchronous) -----------------
-def _build_one_sample(sample, args, nlp, embedder, agents):
+def _build_one_sample(sample, args, nlp, embedder, agents, preextracted=None, replica_idx=None):
     """Returns (graph_json, hetero_data)"""
     llm_connector = AgentLLMConnector(
         use_llm=bool(getattr(args, "use_llm", 1)),
@@ -46,19 +46,25 @@ def _build_one_sample(sample, args, nlp, embedder, agents):
         window_size=getattr(args, "window_size", 0),
         top_k_sem=getattr(args, "top_k_sem", 6),
         min_sim=getattr(args, "min_sim", 0.35),
+        preextracted=preextracted,
+        max_agent_workers=int(getattr(args, "max_agent_workers", 12)),
+        replica_idx=replica_idx,
     )
     if g is None:
         return None, None
-    
+    g.setdefault("meta", {})["use_llm"] = bool(llm_connector.use_llm)
+
     emb_map = embed_nodes(embedder if getattr(args, "embed", 1) else None, g, dim_hash=getattr(args, "hash_dim", 256))
     hetero = to_hetero(g, emb_map)
     return g, hetero
 
 
  
-def process_dataset_parallel(ds, args, nlp, embedder, agents, max_workers: int = 4):
+def process_dataset_parallel(ds, args, nlp, embedder, agents, max_workers: int = 4, spacy_cache: dict = None):
     """
-    Parallel version: use a thread pool to build graphs concurrently
+    Parallel version: use a thread pool to build graphs concurrently.
+    When `spacy_cache` is supplied (from GPU pre-extraction), spaCy is bypassed entirely.
+    Each sample pins its 24 agent calls to a single DP replica (`replica_idx=idx`) for max prefix-cache hits.
     """
     os.makedirs(args.out_json, exist_ok=True)
     graphs = []  # store (exid, data_obj) pairs
@@ -83,13 +89,31 @@ def process_dataset_parallel(ds, args, nlp, embedder, agents, max_workers: int =
         q_norm = normalize_space(sample.get("question", ""))
         seq = f"{exid:06d}"
         existing_path = os.path.join(args.out_json, f"{seq}_{md5(q_norm)}.graph.json")
-        if q_norm and os.path.isfile(existing_path):
+        overwrite = bool(getattr(args, "overwrite", 0))
+        want_llm = bool(getattr(args, "use_llm", 1))
+        if (not overwrite) and q_norm and os.path.isfile(existing_path):
             with open(existing_path, "r", encoding="utf-8") as rf:
                 g = json.load(rf)
-            emb_map = embed_nodes(embedder if getattr(args, "embed", 1) else None, g, dim_hash=getattr(args, "hash_dim", 256))
-            data_obj = to_hetero(g, emb_map)
-            return idx, exid, g, data_obj
-        g, data_obj = _build_one_sample(sample, args, nlp, embedder, agents)
+            prev_llm = g.get("meta", {}).get("use_llm", None)
+            if (not want_llm) or (prev_llm is True):
+                emb_map = embed_nodes(embedder if getattr(args, "embed", 1) else None, g, dim_hash=getattr(args, "hash_dim", 256))
+                data_obj = to_hetero(g, emb_map)
+                return idx, exid, g, data_obj
+        preextracted = None
+        if spacy_cache is not None:
+            ck = f"{exid}::{md5(q_norm)}"
+            cached_sp = spacy_cache.get(ck) or spacy_cache.get(str(exid))
+            if cached_sp is not None:
+                preextracted = (
+                    cached_sp.get("ents_raw", []),
+                    [tuple(e) for e in cached_sp.get("inc_edges", [])],
+                    [tuple(t) for t in cached_sp.get("triples_for_prompt", [])],
+                )
+        g, data_obj = _build_one_sample(
+            sample, args, nlp, embedder, agents,
+            preextracted=preextracted,
+            replica_idx=idx,
+        )
         return idx, exid, g, data_obj
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:

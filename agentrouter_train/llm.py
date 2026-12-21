@@ -10,6 +10,7 @@ import os
 import re
 import json
 import asyncio
+import threading
 from typing import Dict, Any, Iterable, List
 from concurrent.futures import ThreadPoolExecutor
 
@@ -40,26 +41,45 @@ class OpenAILLM:
         self.max_tokens = int(max_tokens)
         self.stream = bool(stream)
 
+        self._clients: List[Any] = []
         self._client = None
-        base_url = os.environ.get("OPENAI_BASE_URL", "").strip()
-        if base_url:
+        self._rr_idx = 0
+        self._rr_lock = threading.Lock()
+        self._log_lock = threading.Lock()
+
+        urls_raw = os.environ.get("OPENAI_BASE_URLS", "").strip()
+        urls = [u.strip() for u in urls_raw.split(",") if u.strip()] if urls_raw else []
+        if not urls:
+            single_url = os.environ.get("OPENAI_BASE_URL", "").strip()
+            if single_url:
+                urls = [single_url]
+
+        if urls:
             try:
                 from openai import OpenAI
                 api_key = os.environ.get("OPENAI_API_KEY", "").strip() or "EMPTY"
-                self._client = OpenAI(base_url=base_url, api_key=api_key)
+                self._clients = [OpenAI(base_url=u, api_key=api_key, timeout=120.0) for u in urls]
+                self._client = self._clients[0]
             except Exception:
+                self._clients = []
                 self._client = None
         elif os.environ.get("TOGETHER_API_KEY"):
             try:
                 from together import Together
-                self._client = Together(api_key=os.environ.get("TOGETHER_API_KEY"))
+                c = Together(api_key=os.environ.get("TOGETHER_API_KEY"))
+                self._clients = [c]
+                self._client = c
             except Exception:
+                self._clients = []
                 self._client = None
         elif os.environ.get("OPENAI_API_KEY"):
             try:
                 from openai import OpenAI
-                self._client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
+                c = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"), timeout=120.0)
+                self._clients = [c]
+                self._client = c
             except Exception:
+                self._clients = []
                 self._client = None
 
         os.makedirs(log_dir, exist_ok=True)
@@ -75,7 +95,17 @@ class OpenAILLM:
 
     # ---------- utils ----------
     def available(self) -> bool:
-        return self._client is not None
+        return bool(self._clients)
+
+    def _get_client(self):
+        if not self._clients:
+            return None
+        if len(self._clients) == 1:
+            return self._clients[0]
+        with self._rr_lock:
+            c = self._clients[self._rr_idx % len(self._clients)]
+            self._rr_idx += 1
+            return c
 
     def set_agents(self, agents_cfg: Dict[str, Dict[str, str]]):
         self.agent_cfg = agents_cfg or {}
@@ -100,8 +130,10 @@ class OpenAILLM:
     def _log(self, payload: Dict[str, Any]):
         path = os.path.join(self.log_dir, "together_request_logs.jsonl")
         try:
-            with open(path, "a", encoding="utf-8") as f:
-                f.write(json.dumps(payload, ensure_ascii=False) + "\n")
+            line = json.dumps(payload, ensure_ascii=False) + "\n"
+            with self._log_lock:
+                with open(path, "a", encoding="utf-8") as f:
+                    f.write(line)
         except Exception:
             pass
 
@@ -179,6 +211,27 @@ class OpenAILLM:
             return None, None
 
     @staticmethod
+    def _parse_json_object(txt: str) -> Dict[str, Any]:
+        """Parse a JSON dict from raw text, tolerating markdown fences or surrounding text."""
+        s = (txt or "").strip()
+        if not s:
+            raise ValueError("Empty response text")
+        if s.startswith("```"):
+            s = re.sub(r"^```(?:json)?\s*|\s*```$", "", s, flags=re.I | re.S).strip()
+        try:
+            obj = json.loads(s)
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
+        start = s.find("{")
+        if start >= 0:
+            obj, _ = json.JSONDecoder().raw_decode(s[start:])
+            if isinstance(obj, dict):
+                return obj
+        raise ValueError(f"Could not parse JSON object from: {s[:120]!r}")
+
+    @staticmethod
     def _build_messages(model: str, system: str, user: str) -> List[Dict[str, str]]:
         # Gemma 2 chat templates reject the 'system' role; fold system instructions into 'user'.
         if "gemma" in (model or "").lower():
@@ -194,12 +247,13 @@ class OpenAILLM:
             raise RuntimeError("LLM client not available (no key, base_url, or import failure).")
 
         msgs = self._build_messages(model, system, user)
+        client = self._get_client()
 
         # --- 针对 OSS 模型：不传 response_format，不做任何 post-process，直接回原文 ---
         model_lc = (model or "").lower()
         is_oss = ("gpt-oss" in model_lc) or ("oss" in model_lc and "openai/" in model_lc)
         if is_oss:
-            resp = self._client.chat.completions.create(
+            resp = client.chat.completions.create(
                 model=model,
                 messages=msgs,
                 temperature=self.temperature,
@@ -216,7 +270,7 @@ class OpenAILLM:
 
         # --- 非 OSS 模型：仍走原来的三级策略 ---
         try:
-            resp = self._client.chat.completions.create(
+            resp = client.chat.completions.create(
                 model=model,
                 messages=msgs,
                 temperature=self.temperature,
@@ -226,7 +280,7 @@ class OpenAILLM:
                 response_format={"type": "json_schema", "json_schema": self._json_schema_plain()},
             )
             txt = (resp.choices[0].message.content or "").strip()
-            data = json.loads(txt) if txt else {}
+            data = self._parse_json_object(txt)
             out = self._force_plain_json(data, max_answer_words)
             self._log({"phase": "json_schema", "model": model, "raw": txt, "out": out})
             return out
@@ -234,7 +288,7 @@ class OpenAILLM:
             self._log({"phase": "json_schema", "model": model, "error": str(e1)})
 
         try:
-            resp = self._client.chat.completions.create(
+            resp = client.chat.completions.create(
                 model=model,
                 messages=msgs,
                 temperature=self.temperature,
@@ -244,7 +298,7 @@ class OpenAILLM:
                 response_format={"type": "json_object"},
             )
             txt = (resp.choices[0].message.content or "").strip()
-            data = json.loads(txt) if txt else {}
+            data = self._parse_json_object(txt)
             out = self._force_plain_json(data, max_answer_words)
             self._log({"phase": "json_object", "model": model, "raw": txt, "out": out})
             return out
@@ -253,7 +307,7 @@ class OpenAILLM:
 
         try:
             fallback_msgs = self._build_messages(model, f"{system}\nOutput ONLY one JSON object with key 'answer'.", user)
-            resp = self._client.chat.completions.create(
+            resp = client.chat.completions.create(
                 model=model,
                 messages=fallback_msgs,
                 temperature=self.temperature,

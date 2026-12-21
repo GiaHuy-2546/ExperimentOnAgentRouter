@@ -24,6 +24,7 @@ Thumbs.db
 data/
 runs/
 llm_logs/
+kaggle_datasets/
 *.pt
 *.ckpt.pt
 *.jsonl

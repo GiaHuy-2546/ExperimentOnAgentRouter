@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-import os, json, yaml, time
+import os, json, yaml, time, threading
 import regex as re
 from typing import List, Dict, Any, Optional, Tuple, Set
 from openai import OpenAI
@@ -212,6 +212,7 @@ _OPENAI_RPM_LIMIT = int(os.environ.get("OPENAI_RPM_LIMIT", "3000"))    # request
 _tokens_used_this_minute = 0
 _requests_used_this_minute = 0
 _window_start_ts = time.time()
+_rate_lock = threading.Lock()
 
 def _reset_rate_window_if_needed() -> None:
     global _tokens_used_this_minute, _requests_used_this_minute, _window_start_ts
@@ -231,27 +232,56 @@ def _estimate_tokens(messages: List[Dict[str, str]], max_tokens: int) -> int:
 
 def _throttle_until_available(messages: List[Dict[str, str]], max_tokens: int) -> None:
     global _tokens_used_this_minute, _requests_used_this_minute
+    if _OPENAI_TPM_LIMIT <= 0 and _OPENAI_RPM_LIMIT <= 0:
+        return
     required = _estimate_tokens(messages, max_tokens)
     while True:
-        _reset_rate_window_if_needed()
-        tpm_ok = (_OPENAI_TPM_LIMIT <= 0) or (_tokens_used_this_minute + required <= _OPENAI_TPM_LIMIT)
-        rpm_ok = (_OPENAI_RPM_LIMIT <= 0) or (_requests_used_this_minute + 1 <= _OPENAI_RPM_LIMIT)
-        if tpm_ok and rpm_ok:
-            _tokens_used_this_minute += required
-            _requests_used_this_minute += 1
-            return
+        with _rate_lock:
+            _reset_rate_window_if_needed()
+            tpm_ok = (_OPENAI_TPM_LIMIT <= 0) or (_tokens_used_this_minute + required <= _OPENAI_TPM_LIMIT)
+            rpm_ok = (_OPENAI_RPM_LIMIT <= 0) or (_requests_used_this_minute + 1 <= _OPENAI_RPM_LIMIT)
+            if tpm_ok and rpm_ok:
+                _tokens_used_this_minute += required
+                _requests_used_this_minute += 1
+                return
         time.sleep(0.05)
 
-# Global singleton client (supports OpenAI or OpenAI-compatible local server via OPENAI_BASE_URL)
-_BASE_URL = os.environ.get("OPENAI_BASE_URL", "").strip() or None
-_API_KEY = os.environ.get("OPENAI_API_KEY", "").strip() or ("EMPTY" if _BASE_URL else "")
-_CLIENT_SINGLETON: Optional[OpenAI] = (
-    OpenAI(base_url=_BASE_URL, api_key=_API_KEY) if (_BASE_URL or _API_KEY) else None
-)
+# Global client pool (supports multi-replica DP=2 via OPENAI_BASE_URLS="url1,url2")
+def _init_clients() -> List[OpenAI]:
+    urls_raw = os.environ.get("OPENAI_BASE_URLS", "").strip()
+    urls = [u.strip() for u in urls_raw.split(",") if u.strip()] if urls_raw else []
+    if not urls:
+        single = os.environ.get("OPENAI_BASE_URL", "").strip()
+        if single:
+            urls = [single]
+    api_key = os.environ.get("OPENAI_API_KEY", "").strip() or ("EMPTY" if urls else "")
+    if urls:
+        return [OpenAI(base_url=u, api_key=api_key, timeout=120.0) for u in urls]
+    if api_key:
+        return [OpenAI(api_key=api_key, timeout=120.0)]
+    return []
+
+_CLIENTS: List[OpenAI] = _init_clients()
+_CLIENT_SINGLETON: Optional[OpenAI] = _CLIENTS[0] if _CLIENTS else None
+_rr_counter = 0
+_rr_lock = threading.Lock()
+
+def _pick_client(replica_idx: Optional[int] = None) -> Optional[OpenAI]:
+    global _rr_counter
+    if not _CLIENTS:
+        return None
+    if len(_CLIENTS) == 1:
+        return _CLIENTS[0]
+    if replica_idx is not None:
+        return _CLIENTS[int(replica_idx) % len(_CLIENTS)]
+    with _rr_lock:
+        c = _CLIENTS[_rr_counter % len(_CLIENTS)]
+        _rr_counter += 1
+        return c
 
 class AgentLLMConnector:
     def __init__(self, use_llm: bool = True, temperature: float = 0.0, max_tokens: int = 400):
-        self.use_llm = bool(use_llm) and (_CLIENT_SINGLETON is not None)
+        self.use_llm = bool(use_llm) and bool(_CLIENTS)
         self.model = os.environ.get("LLM_MODEL", "").strip() or "gpt-4o-mini"
         self.temperature = temperature
         self.max_tokens = max_tokens
@@ -265,7 +295,8 @@ class AgentLLMConnector:
         entity_names: List[str],
         entity_meta: Dict[str, Dict[str, Any]],
         rel_triples: Optional[List[Tuple[str, str, str]]] = None,
-        top_k: Optional[int] = None
+        top_k: Optional[int] = None,
+        replica_idx: Optional[int] = None,
     ) -> List[str]:
         k = int(top_k or agent.get("top_k", 50))
 
@@ -301,13 +332,14 @@ class AgentLLMConnector:
                 "- If a chosen name is not in candidates, DROP it (do NOT rename). Ensure at least one item remains.\n"
             )
 
+            # Put shared per-sample content FIRST to maximize vLLM Automatic Prefix Caching across all 24 agents
             usr = (
-                f"=== Backbone Behavioral Contract (emulate this behavior) ===\n{backbone_desc}\n\n"
-                f"AGENT_ROLE: {agent.get('role')}\nAGENT_STRATEGY: {agent.get('strategy')}\nTOP_K: {k}\n\n"
                 f"QUESTION:\n{question}\n\n"
                 f"CONTEXT (truncated):\n{_truncate(context, 4000)}\n\n"
                 f"ENTITY_CANDIDATES (use EXACT names):\n{ent_block}\n\n"
                 f"TYPED_RELATIONS (optional):\n{rel_block}\n\n"
+                f"=== Backbone Behavioral Contract (emulate this behavior) ===\n{backbone_desc}\n\n"
+                f"AGENT_ROLE: {agent.get('role')}\nAGENT_STRATEGY: {agent.get('strategy')}\nTOP_K: {k}\n\n"
                 'Return ONLY:\n{"entities": ["<exact candidate>", "..."]}'
             )
 
@@ -319,7 +351,8 @@ class AgentLLMConnector:
                             {"role": "user", "content": usr}]
 
             _throttle_until_available(messages, self.max_tokens)
-            resp = self._client.chat.completions.create(
+            client = _pick_client(replica_idx) or self._client
+            resp = client.chat.completions.create(
                 model=call_model,
                 messages=messages,
                 temperature=self.temperature,

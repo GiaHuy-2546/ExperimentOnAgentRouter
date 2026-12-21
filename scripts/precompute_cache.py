@@ -21,17 +21,21 @@ def qid_md5(question_text: str) -> str:
     return hashlib.md5(question_text.encode("utf-8")).hexdigest()[:12]
 
 
-def load_cache(cache_path: str) -> set:
-    seen = set()
+def load_cache(cache_path: str) -> Dict[str, str]:
+    seen: Dict[str, str] = {}
     if os.path.exists(cache_path):
         with open(cache_path, "r", encoding="utf-8") as f:
             for line in f:
                 try:
                     rec = json.loads(line)
-                    seen.add(f"{rec['qid_md5']}::{rec['agent_id']}")
+                    seen[f"{rec['qid_md5']}::{rec['agent_id']}"] = str(rec.get("answer", ""))
                 except Exception:
                     continue
     return seen
+
+
+def _is_bad_answer(ans: str) -> bool:
+    return (ans or "").strip().lower() in {"", "no answer", "unanswerable"}
 
 
 def parse_args():
@@ -45,6 +49,9 @@ def parse_args():
     p.add_argument("--llm_temp", type=float, default=0.3)
     p.add_argument("--llm_max_tokens", type=int, default=256)
     p.add_argument("--concurrency", type=int, default=16)
+    p.add_argument("--chunk_samples", type=int, default=32,
+                   help="Batch jobs across N samples at once to saturate DP=2 / micro-batching")
+    p.add_argument("--retry_bad", action="store_true", help="Re-query cached entries whose answer is empty or 'No answer'")
     return p.parse_args()
 
 
@@ -80,57 +87,86 @@ async def main_async(args):
 
     graphs = load_pyg(args.pt_path)
     bb_filter = args.backbone.strip().lower()
+    chunk_samples = max(1, int(args.chunk_samples))
 
     total_new = 0
-    for data in tqdm(graphs, desc=f"Precompute[{bb_filter or 'all'}]"):
+    pbar = tqdm(total=len(graphs), desc=f"Precompute[{bb_filter or 'all'}]", unit="sample")
+    for start in range(0, len(graphs), chunk_samples):
+        chunk = graphs[start : start + chunk_samples]
+        pending: List[Dict[str, Any]] = []
+        for data in chunk:
+            q_text = getattr(data, "question_text", None)
+            if not isinstance(q_text, str) or not q_text.strip():
+                continue
+            q_hash = qid_md5(q_text)
+            gpath = find_json_by_question(args.json_dir, q_text)
+            if not gpath:
+                continue
+            gjson = read_json(gpath)
+            ctx = truncate(gjson.get("context", ""))
+
+            agent_names = [str(x) for x in (getattr(data, "agent_names", []) or [])]
+            if not agent_names:
+                agent_names = list(agents_override.keys())
+
+            for ag in agent_names:
+                if bb_filter and f"backbone::{bb_filter}::" not in ag.lower():
+                    continue
+                ck = f"{q_hash}::{ag}"
+                if ck in seen_keys and (not args.retry_bad or not _is_bad_answer(seen_keys[ck])):
+                    continue
+                cfg = agents_override.get(ag, {})
+                ent_block, rel_block = subgraph_blocks(gjson, ag)
+                pending.append({
+                    "q_hash": q_hash,
+                    "agent_id": ag,
+                    "approx_len": len(ctx) + len(cfg.get("prompt", "")),
+                    "job": {
+                        "agent_id": ag,
+                        "agent_role": cfg.get("role", ag),
+                        "agent_prompt": cfg.get("prompt", ""),
+                        "question": q_text,
+                        "context": ctx,
+                        "entity_block": ent_block,
+                        "relation_block": rel_block,
+                        "max_answer_words": 20,
+                    },
+                })
+
+        if pending:
+            # Sort by approximate prompt length to reduce padding overhead during micro-batching
+            pending.sort(key=lambda x: x["approx_len"])
+            jobs = [x["job"] for x in pending]
+            answers = await llm.answer_batch_async(jobs, concurrency=args.concurrency)
+            with open(cache_path, "a", encoding="utf-8") as f:
+                for item, ans in zip(pending, answers):
+                    qh = item["q_hash"]
+                    ag = item["agent_id"]
+                    rec = {"qid_md5": qh, "agent_id": ag, "answer": ans}
+                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                    seen_keys[f"{qh}::{ag}"] = ans
+                    total_new += 1
+
+        pbar.update(len(chunk))
+    pbar.close()
+
+    bad_in_split = 0
+    total_in_split = 0
+    for data in graphs:
         q_text = getattr(data, "question_text", None)
         if not isinstance(q_text, str) or not q_text.strip():
             continue
         q_hash = qid_md5(q_text)
-        gpath = find_json_by_question(args.json_dir, q_text)
-        if not gpath:
-            continue
-        gjson = read_json(gpath)
-        ctx = truncate(gjson.get("context", ""))
-
-        agent_names = [str(x) for x in (getattr(data, "agent_names", []) or [])]
-        if not agent_names:
-            agent_names = list(agents_override.keys())
-
-        jobs = []
-        job_agents = []
+        agent_names = [str(x) for x in (getattr(data, "agent_names", []) or [])] or list(agents_override.keys())
         for ag in agent_names:
             if bb_filter and f"backbone::{bb_filter}::" not in ag.lower():
                 continue
-            ck = f"{q_hash}::{ag}"
-            if ck in seen_keys:
-                continue
-            cfg = agents_override.get(ag, {})
-            ent_block, rel_block = subgraph_blocks(gjson, ag)
-            jobs.append({
-                "agent_id": ag,
-                "agent_role": cfg.get("role", ag),
-                "agent_prompt": cfg.get("prompt", ""),
-                "question": q_text,
-                "context": ctx,
-                "entity_block": ent_block,
-                "relation_block": rel_block,
-                "max_answer_words": 20,
-            })
-            job_agents.append(ag)
-
-        if not jobs:
-            continue
-
-        answers = await llm.answer_batch_async(jobs, concurrency=args.concurrency)
-        with open(cache_path, "a", encoding="utf-8") as f:
-            for ag, ans in zip(job_agents, answers):
-                rec = {"qid_md5": q_hash, "agent_id": ag, "answer": ans}
-                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-                seen_keys.add(f"{q_hash}::{ag}")
-                total_new += 1
+            total_in_split += 1
+            if _is_bad_answer(seen_keys.get(f"{q_hash}::{ag}", "")):
+                bad_in_split += 1
 
     print(f"[Done] Added {total_new} new cached answers -> {cache_path}")
+    print(f"[Health] Split entries for '{bb_filter or 'all'}': {total_in_split - bad_in_split}/{total_in_split} valid ({bad_in_split} empty/No answer)")
 
 
 if __name__ == "__main__":

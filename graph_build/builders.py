@@ -20,7 +20,8 @@ def agent_init_links_threaded(
     llm_connector: AgentLLMConnector,
     rel_triples_for_prompt=None,   # currently not used by choose; reserved placeholder
     add_edge_fn=None,
-    max_agent_workers: int = 4,    # ← You set this: how many agents to run concurrently per sample
+    max_agent_workers: int = 12,   # ← You set this: how many agents to run concurrently per sample
+    replica_idx: Optional[int] = None,
 ) -> Dict[str, List[str]]:
     """
     Synchronous + thread-pool agent->entity initialization.
@@ -45,7 +46,7 @@ def agent_init_links_threaded(
     max_agent_workers = max(1, int(max_agent_workers))
 
     def _choose(ag: Dict[str, Any]) -> Tuple[str, List[str]]:
-        picked = llm_connector.choose(ag, question, context, ent_names, ent_meta)
+        picked = llm_connector.choose(ag, question, context, ent_names, ent_meta, replica_idx=replica_idx)
         top_k = int(ag.get("top_k", 20))
         if isinstance(picked, (list, tuple)):
             picked = list(picked)[:top_k]
@@ -82,7 +83,10 @@ def build_graph_qa(
     window_size: int = 0,
     top_k_sem: int = 6,
     min_sim: float = 0.35,
-    use_llm: bool = True
+    use_llm: bool = True,
+    preextracted: Optional[Tuple[list, list, list]] = None,
+    max_agent_workers: int = 12,
+    replica_idx: Optional[int] = None,
 ) -> Optional[Dict[str, Any]]:
     question = normalize_space(sample.get("question",""))
     context  = normalize_space(sample.get("context","") or question)
@@ -91,9 +95,12 @@ def build_graph_qa(
         return None
 
     # —— Entity and relation extraction —— 
-    ents_raw, inc_edges, triples_for_prompt = extract_entities_and_semantic_edges(
-        nlp, context, max_entities=800
-    )
+    if preextracted is not None:
+        ents_raw, inc_edges, triples_for_prompt = preextracted
+    else:
+        ents_raw, inc_edges, triples_for_prompt = extract_entities_and_semantic_edges(
+            nlp, context, max_entities=800
+        )
 
     # Collect entities (including relation nodes)
     entities, seen = [], set()
@@ -150,8 +157,8 @@ def build_graph_qa(
         llm_connector=llm_connector,
         rel_triples_for_prompt=rel_triples_for_prompt,
         add_edge_fn=lambda a,b,rel,frozen: add(a,b,rel,frozen),
-        # You control in-sample agent concurrency:
-        max_agent_workers=12,   # ← change this; e.g. set to 8 or 12 for vLLM
+        max_agent_workers=max_agent_workers,
+        replica_idx=replica_idx,
     )
     agent_entity_num = sum(len(v) for v in agent_entity_links.values())
 
