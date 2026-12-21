@@ -296,7 +296,8 @@ def main():
                 )
                 for rec in val_recs:
                     f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-                    print(f"[eval_only][val] topk={rec['topk']} EM={rec['EM']:.4f} F1={rec['F1']:.4f}")
+                    if rec["topk"] in (1, 3, 5, 10, 24):
+                        print(f"[eval_only][val]  K={rec['topk']:2d} EM={rec['EM']:.4f} F1={rec['F1']:.4f}")
 
             if args.eval_split in ("test", "both"):
                 test_recs, per_agent_metrics = trainer.evaluate_topk_sweep(
@@ -304,7 +305,8 @@ def main():
                 )
                 for rec in test_recs:
                     f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-                    print(f"[eval_only][test] topk={rec['topk']} EM={rec['EM']:.4f} F1={rec['F1']:.4f}")
+                    if rec["topk"] in (1, 3, 5, 10, 24):
+                        print(f"[eval_only][test] K={rec['topk']:2d} EM={rec['EM']:.4f} F1={rec['F1']:.4f}")
 
                 rec_agents = {
                     "split": "test",
@@ -374,23 +376,18 @@ def main():
     # Train loop
     t_train0 = time.time()
     for ep in range(start_ep, args.epochs + 1):
-        print(f"\n========== Epoch {ep} ==========")
         avg_loss, avg_em, avg_f1 = trainer.train(trainer.graphs, args.json_dir)
-        print(f"[Epoch {ep}] Train: loss={avg_loss:.4f} EM={avg_em:.3f} F1={avg_f1:.3f}")
-
         val_em, val_f1 = trainer.evaluate(
             val_graphs, args.val_json_dir, split_name="val",
             allow_new_llm=bool(args.eval_allow_llm)
         )
-        print(f"[Epoch {ep}] Val:   EM={val_em:.3f} F1={val_f1:.3f}")
-
         test_em, test_f1 = trainer.evaluate(
             test_graphs, args.test_json_dir, split_name="test",
             allow_new_llm=bool(args.eval_allow_llm)
         )
-        print(f"[Epoch {ep}] Test:  EM={test_em:.3f} F1={test_f1:.3f}")
 
         # 仅按 validation F1 保存；严格提升才覆盖；相等时保留更早期 ckpt
+        tag = ""
         if val_f1 > best_val_f1 + 1e-12:
             torch.save({
                 "model": trainer.model.state_dict(),
@@ -411,12 +408,12 @@ def main():
             best_val_f1 = val_f1
             best_val_em = val_em
             best_val_epoch = ep
-            print(f"[OK] new best on val -> F1={best_val_f1:.3f} (epoch {best_val_epoch}); saved {ckpt_path}")
-        elif abs(val_f1 - best_val_f1) <= 1e-12:
-            # 并列时不覆盖，保留更早期 ckpt
-            print(f"[TIE] val F1 ties best ({best_val_f1:.3f}); keep earlier ckpt from epoch {best_val_epoch}.")
-        else:
-            print(f"[SKIP] no val improvement over best F1={best_val_f1:.3f} (epoch {best_val_epoch}).")
+            tag = " [BEST]"
+        print(
+            f"[Ep {ep:02d}/{args.epochs}] "
+            f"loss={avg_loss:.4f} | Tr EM={avg_em:.3f} F1={avg_f1:.3f} | "
+            f"Val EM={val_em:.3f} F1={val_f1:.3f} | Test EM={test_em:.3f} F1={test_f1:.3f}{tag}"
+        )
 
         # epoch log
         metrics_path = os.path.join(args.out_dir, "epoch_train_log.jsonl")

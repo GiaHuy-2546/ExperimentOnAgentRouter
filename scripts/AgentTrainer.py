@@ -164,12 +164,7 @@ class Trainer:
                     except Exception:
                         continue
 
-        print("[Router] args.use_llm=", bool(self.args.use_llm))
-        import os as _os
-        print("[Router] TOGETHER_API_KEY set:", bool(_os.environ.get("TOGETHER_API_KEY")))
-        print("[Router] llm.available() ->", self.llm.available())
-        print("[Router] FINAL self.use_llm =", self.use_llm)
-        print("[Router] Cache file:", self.cache_path, "exists=", os.path.exists(self.cache_path))
+        print(f"[Router] device={self.device} | use_llm={self.use_llm} | cache={self.cache_path} (loaded={len(self.cache)})")
 
         self.cache_lock = threading.Lock()  # protect cache writes & file appends
 
@@ -489,7 +484,6 @@ class Trainer:
         avg_loss = total_loss / max(n_eval, 1)
         avg_em   = total_em / max(n_eval, 1)
         avg_f1   = total_f1 / max(n_eval, 1)
-        print(f"[Train/Epoch Summary] loss={avg_loss:.4f} EM={avg_em:.3f} F1={avg_f1:.3f}")
         return avg_loss, avg_em, avg_f1
 
 
@@ -589,7 +583,6 @@ class Trainer:
 
         avg_em = total_em / max(n_eval, 1)
         avg_f1 = total_f1 / max(n_eval, 1)
-        print(f"[Eval/{split_name}] EM={avg_em:.3f} F1={avg_f1:.3f} topk={getattr(self.args, 'topk_eval', 0)}")
         return avg_em, avg_f1
 
     @torch.no_grad()
