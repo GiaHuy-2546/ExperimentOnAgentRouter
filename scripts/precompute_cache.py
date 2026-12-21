@@ -6,6 +6,7 @@ Precompute agent answers cache (`agent_answers_cache.jsonl`) for one backbone at
 import sys
 import os
 import json
+import time
 import asyncio
 import hashlib
 import argparse
@@ -90,6 +91,7 @@ async def main_async(args):
     chunk_samples = max(1, int(args.chunk_samples))
 
     total_new = 0
+    pure_infer_sec = 0.0
     pbar = tqdm(total=len(graphs), desc=f"Precompute[{bb_filter or 'all'}]", unit="sample")
     for start in range(0, len(graphs), chunk_samples):
         chunk = graphs[start : start + chunk_samples]
@@ -134,10 +136,12 @@ async def main_async(args):
                 })
 
         if pending:
-            # Sort by approximate prompt length to reduce padding overhead during micro-batching
-            pending.sort(key=lambda x: x["approx_len"])
+            # Group by agent_id first (maximizes system_prompt prefix-cache hit), then by prompt length
+            pending.sort(key=lambda x: (x["agent_id"], x["approx_len"]))
             jobs = [x["job"] for x in pending]
+            t_inf0 = time.time()
             answers = await llm.answer_batch_async(jobs, concurrency=args.concurrency)
+            pure_infer_sec += time.time() - t_inf0
             with open(cache_path, "a", encoding="utf-8") as f:
                 for item, ans in zip(pending, answers):
                     qh = item["q_hash"]
@@ -149,6 +153,11 @@ async def main_async(args):
 
         pbar.update(len(chunk))
     pbar.close()
+
+    tlog = os.environ.get("AGENTROUTER_TIMING_LOG", "").strip()
+    if tlog:
+        with open(tlog, "a", encoding="utf-8") as tf:
+            tf.write(json.dumps({"stage": f"phase2::{bb_filter or 'all'}", "pure_sec": round(pure_infer_sec, 3), "n_new": total_new}) + "\n")
 
     bad_in_split = 0
     total_in_split = 0

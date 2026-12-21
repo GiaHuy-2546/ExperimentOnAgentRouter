@@ -1,4 +1,4 @@
-import sys, os, json, argparse, asyncio, torch, spacy
+import sys, os, json, time, argparse, asyncio, torch, spacy
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from tqdm import tqdm
@@ -83,6 +83,7 @@ def main():
 
         cache_out = {}
         texts = [ctx for _, ctx in valid_items]
+        t_pure0 = time.time()
         for (ck, _), doc in tqdm(
             zip(valid_items, nlp.pipe(texts, batch_size=8)),
             total=len(valid_items),
@@ -95,10 +96,15 @@ def main():
                 "inc_edges": [list(e) for e in inc_edges],
                 "triples_for_prompt": [list(t) for t in triples],
             }
+        pure_sec = time.time() - t_pure0
         os.makedirs(os.path.dirname(os.path.abspath(args.spacy_cache)), exist_ok=True)
         with open(args.spacy_cache, "w", encoding="utf-8") as f:
             json.dump(cache_out, f, ensure_ascii=False)
-        print(f"[OK] Saved {len(cache_out)} pre-extracted spaCy records -> {args.spacy_cache}")
+        tlog = os.environ.get("AGENTROUTER_TIMING_LOG", "").strip()
+        if tlog:
+            with open(tlog, "a", encoding="utf-8") as tf:
+                tf.write(json.dumps({"stage": "phase1a_spacy", "pure_sec": round(pure_sec, 3), "n_items": len(cache_out)}) + "\n")
+        print(f"[OK] Saved {len(cache_out)} pre-extracted spaCy records -> {args.spacy_cache} (pure={pure_sec:.2f}s)")
         return
 
     # Mode B: Full graph build (bypass spaCy completely if --spacy_cache exists)
@@ -134,11 +140,17 @@ def main():
     # Agents
     agents = load_agents(getattr(args, "agents_cfg", None) or None)
 
+    t_pure0 = time.time()
     process_dataset_parallel(
         ds_list, args, nlp, embedder, agents,
         max_workers=int(args.max_workers),
         spacy_cache=spacy_cache,
     )
+    pure_sec = time.time() - t_pure0
+    tlog = os.environ.get("AGENTROUTER_TIMING_LOG", "").strip()
+    if tlog:
+        with open(tlog, "a", encoding="utf-8") as tf:
+            tf.write(json.dumps({"stage": "phase1b_kg", "pure_sec": round(pure_sec, 3), "n_items": len(ds_list[:args.limit])}) + "\n")
 
 
 if __name__ == "__main__":

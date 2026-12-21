@@ -287,6 +287,7 @@ def main():
         print(f"[eval_only] Running single-pass top-k sweep (1..24) for split={args.eval_split}")
         ks = list(range(1, 25))
         allow_llm = bool(args.eval_allow_llm)
+        t_eval0 = time.time()
 
         with open(topk_results_path, "a", encoding="utf-8") as f:
             if args.eval_split in ("val", "both"):
@@ -313,7 +314,12 @@ def main():
                 f.write(json.dumps(rec_agents, ensure_ascii=False) + "\n")
                 print(f"[eval_only][test] per-agent metrics written ({len(per_agent_metrics)} agents).")
 
-        print(f"[eval_only] Sweep results written to: {topk_results_path}")
+        eval_pure_sec = time.time() - t_eval0
+        tlog = os.environ.get("AGENTROUTER_TIMING_LOG", "").strip()
+        if tlog:
+            with open(tlog, "a", encoding="utf-8") as tf:
+                tf.write(json.dumps({"stage": "phase3_eval_only", "pure_sec": round(eval_pure_sec, 3)}) + "\n")
+        print(f"[eval_only] Sweep results written to: {topk_results_path} (pure={eval_pure_sec:.2f}s)")
         return
 
     # ====================== Train + Eval ======================
@@ -366,6 +372,7 @@ def main():
         print(f"[resume] start_ep={start_ep}, best_val_f1={best_val_f1:.3f} (epoch {best_val_epoch})")
 
     # Train loop
+    t_train0 = time.time()
     for ep in range(start_ep, args.epochs + 1):
         print(f"\n========== Epoch {ep} ==========")
         avg_loss, avg_em, avg_f1 = trainer.train(trainer.graphs, args.json_dir)
@@ -435,7 +442,12 @@ def main():
         test_graphs, args.test_json_dir, split_name="test",
         allow_new_llm=bool(args.eval_allow_llm)
     )
-    print(f"[FINAL TEST (best-val ckpt @ ep {best_val_epoch})] EM={final_test_em:.4f} F1={final_test_f1:.4f}")
+    train_pure_sec = time.time() - t_train0
+    tlog = os.environ.get("AGENTROUTER_TIMING_LOG", "").strip()
+    if tlog:
+        with open(tlog, "a", encoding="utf-8") as tf:
+            tf.write(json.dumps({"stage": "phase3_train", "pure_sec": round(train_pure_sec, 3)}) + "\n")
+    print(f"[FINAL TEST (best-val ckpt @ ep {best_val_epoch})] EM={final_test_em:.4f} F1={final_test_f1:.4f} (pure_train={train_pure_sec:.2f}s)")
 
 
 

@@ -251,9 +251,9 @@ def main():
     ap.add_argument("--model", type=str, required=True)
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--dtype", type=str, default="float32")
-    ap.add_argument("--max_batch", type=int, default=4, help="Max micro-batch size per GPU replica")
+    ap.add_argument("--max_batch", type=int, default=2, help="Max micro-batch size per GPU replica")
     ap.add_argument("--batch_wait_ms", type=int, default=25, help="Batching accumulation window in ms")
-    ap.add_argument("--max_input_tokens", type=int, default=2560, help="Prompt truncation cap to avoid FP32 OOM")
+    ap.add_argument("--max_input_tokens", type=int, default=2048, help="Prompt truncation cap to avoid FP32 OOM")
     args = ap.parse_args()
 
     _model_id = args.model
@@ -273,11 +273,20 @@ def main():
     )
 
     for dev in devices:
-        m = AutoModelForCausalLM.from_pretrained(
-            _model_id,
-            torch_dtype=torch_dtype,
-            attn_implementation="eager",
-        ).to(dev)
+        try:
+            m = AutoModelForCausalLM.from_pretrained(
+                _model_id,
+                dtype=torch_dtype,
+                attn_implementation="eager",
+            ).to(dev)
+        except TypeError:
+            m = AutoModelForCausalLM.from_pretrained(
+                _model_id,
+                torch_dtype=torch_dtype,
+                attn_implementation="eager",
+            ).to(dev)
+        if getattr(m, "generation_config", None) is not None:
+            m.generation_config.max_length = None
         m.eval()
         t = threading.Thread(
             target=_gpu_worker,

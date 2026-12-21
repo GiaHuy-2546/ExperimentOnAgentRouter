@@ -22,6 +22,7 @@ Usage:
 
 import re
 import json
+import time
 from typing import List, Optional, Tuple, Dict, Any
 
 from tqdm import tqdm
@@ -173,7 +174,7 @@ def main():
         raise FileNotFoundError(f"No *{args.file_suffix} found under {args.json_dir}")
 
     hetero_list: List[Tuple[int, Any]] = []
-
+    t_pure0 = time.time()
     pbar = tqdm(total=len(files), desc="Re-embed JSON graphs", unit="file")
     for idx, fp in enumerate(files):
         try:
@@ -230,8 +231,13 @@ def main():
     hetero_list.sort(key=lambda x: x[0])
     data_in_order = [h for _, h in hetero_list]
     torch.save(data_in_order, args.out_pt)
+    pure_sec = time.time() - t_pure0
+    tlog = os.environ.get("AGENTROUTER_TIMING_LOG", "").strip()
+    if tlog:
+        with open(tlog, "a", encoding="utf-8") as tf:
+            tf.write(json.dumps({"stage": "phase1c_bert", "pure_sec": round(pure_sec, 3), "n_items": len(data_in_order)}) + "\n")
 
-    print(f"[OK] Saved {len(data_in_order)} graphs (ordered by example_id) -> {args.out_pt}")
+    print(f"[OK] Saved {len(data_in_order)} graphs (ordered by example_id) -> {args.out_pt} (pure={pure_sec:.2f}s)")
     print(f"[Info] Source JSON dir: {args.json_dir}")
     print(f"[Info] Embed mode: {'BERT' if int(args.embed)==1 else f'hash(dim={args.hash_dim})'}")
 
