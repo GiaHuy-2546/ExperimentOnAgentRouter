@@ -243,12 +243,45 @@ class OpenAILLM:
             {"role": "user", "content": user},
         ]
 
+    @staticmethod
+    def _is_context_length_error(err: Exception) -> bool:
+        s = str(err or "").lower()
+        return any(k in s for k in (
+            "maximum context length",
+            "context_length_exceeded",
+            "max_model_len",
+            "longer than",
+            "too many tokens",
+            "maximum input length",
+            "exceeds the maximum",
+        ))
+
+    @staticmethod
+    def _shrink_context_in_user(user: str, keep_ratio: float = 0.72) -> str:
+        """Trim ONLY the context block while preserving the question & instructions."""
+        for start_tok, end_tok in (
+            ("NGỮ CẢNH:\n", "\n\nCÂU HỎI:\n"),
+            ("CONTEXT:\n", "\n\nQUESTION:\n"),
+        ):
+            i0 = user.find(start_tok)
+            i1 = user.find(end_tok)
+            if i0 >= 0 and i1 > i0 + len(start_tok) + 200:
+                ctx_start = i0 + len(start_tok)
+                ctx = user[ctx_start:i1]
+                new_len = max(200, int(len(ctx) * keep_ratio))
+                if new_len < len(ctx):
+                    return user[:ctx_start] + ctx[:new_len] + user[i1:]
+        if len(user) > 400:
+            return user[: max(400, int(len(user) * keep_ratio))]
+        return user
+
     # ---------- 主调用：拿 JSON ----------
     def ask_json(self, model: str, system: str, user: str, max_answer_words: int = 20) -> Dict[str, Any]:
         if not self.available():
             raise RuntimeError("LLM client not available (no key, base_url, or import failure).")
 
-        msgs = self._build_messages(model, system, user)
+        cur_user = user
+        msgs = self._build_messages(model, system, cur_user)
         client = self._get_client()
 
         # --- 针对 OSS 模型：不传 response_format，不做任何 post-process，直接回原文 ---
@@ -270,25 +303,34 @@ class OpenAILLM:
             fr, usage = self._choice_meta(resp)
             return out
 
-        # --- 非 OSS 模型：仍走原来的三级策略 ---
-        try:
-            resp = client.chat.completions.create(
-                model=model,
-                messages=msgs,
-                temperature=self.temperature,
-                max_tokens=self.max_tokens,
-                top_p=1.0,
-                stream=False,
-                response_format={"type": "json_schema", "json_schema": self._json_schema_plain()},
-            )
-            txt = (resp.choices[0].message.content or "").strip()
-            data = self._parse_json_object(txt)
-            out = self._force_plain_json(data, max_answer_words)
-            self._log({"phase": "json_schema", "model": model, "raw": txt, "out": out})
-            return out
-        except Exception as e1:
-            self._log({"phase": "json_schema", "model": model, "error": str(e1)})
+        # --- 非 OSS 模型：三级策略 + 超长上下文自动截断重试 ---
+        for shrink_try in range(4):
+            msgs = self._build_messages(model, system, cur_user)
+            try:
+                resp = client.chat.completions.create(
+                    model=model,
+                    messages=msgs,
+                    temperature=self.temperature,
+                    max_tokens=self.max_tokens,
+                    top_p=1.0,
+                    stream=False,
+                    response_format={"type": "json_schema", "json_schema": self._json_schema_plain()},
+                )
+                txt = (resp.choices[0].message.content or "").strip()
+                data = self._parse_json_object(txt)
+                out = self._force_plain_json(data, max_answer_words)
+                self._log({"phase": "json_schema", "model": model, "raw": txt, "out": out})
+                return out
+            except Exception as e1:
+                self._log({"phase": "json_schema", "model": model, "error": str(e1), "shrink_try": shrink_try})
+                if self._is_context_length_error(e1) and shrink_try < 3:
+                    nxt = self._shrink_context_in_user(cur_user, keep_ratio=0.72)
+                    if len(nxt) < len(cur_user):
+                        cur_user = nxt
+                        continue
+                break
 
+        msgs = self._build_messages(model, system, cur_user)
         try:
             resp = client.chat.completions.create(
                 model=model,
@@ -308,7 +350,7 @@ class OpenAILLM:
             self._log({"phase": "json_object", "model": model, "error": str(e2)})
 
         try:
-            fallback_msgs = self._build_messages(model, f"{system}\nOutput ONLY one JSON object with key 'answer'.", user)
+            fallback_msgs = self._build_messages(model, f"{system}\nOutput ONLY one JSON object with key 'answer'.", cur_user)
             resp = client.chat.completions.create(
                 model=model,
                 messages=fallback_msgs,

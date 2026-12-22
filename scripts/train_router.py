@@ -99,7 +99,9 @@ def parse_args():
     parser.add_argument("--adaptive_pareto", type=int, default=0,
                         help="1=run Adaptive Top-p Pareto sweep in --eval_only")
     parser.add_argument("--adaptive_k_min", type=int, default=1)
-    parser.add_argument("--adaptive_k_max", type=int, default=12)
+    parser.add_argument("--adaptive_k_max", type=int, default=24)
+    parser.add_argument("--save_opt", type=int, default=0,
+                        help="1=include AdamW optimizer state in router.ckpt.pt (default 0 cuts ckpt size 3x)")
     parser.add_argument("--graph_llm_calls", type=int, default=0,
                         help="Number of LLM calls used to build graph (0 for KG-ZeroLLM, 24 for KG-LLM-24)")
     parser.add_argument("--pred_top_p", type=float, default=0.50,
@@ -304,28 +306,27 @@ def main():
         select_score = val_exp_f1 if args.val_metric == "expected_f1" else val_f1
         tag = ""
         if select_score > best_val_score + 1e-12:
-            torch.save(
-                {
-                    "model": trainer.model.state_dict(),
-                    "opt": trainer.opt.state_dict(),
-                    "args": vars(args),
-                    "model_cfg": trainer.model_cfg,
-                    "epoch": ep,
-                    "metadata": trainer.metadata,
-                    "metrics": {
-                        "train_loss": avg_loss,
-                        "train_EM": avg_em,
-                        "train_F1": avg_f1,
-                        "val_EM": val_em,
-                        "val_F1": val_f1,
-                        "val_exp_F1": val_exp_f1,
-                        "val_select_score": select_score,
-                        "test_EM": test_em,
-                        "test_F1": test_f1,
-                    },
+            ckpt_obj = {
+                "model": trainer.model.state_dict(),
+                "args": vars(args),
+                "model_cfg": trainer.model_cfg,
+                "epoch": ep,
+                "metadata": trainer.metadata,
+                "metrics": {
+                    "train_loss": avg_loss,
+                    "train_EM": avg_em,
+                    "train_F1": avg_f1,
+                    "val_EM": val_em,
+                    "val_F1": val_f1,
+                    "val_exp_F1": val_exp_f1,
+                    "val_select_score": select_score,
+                    "test_EM": test_em,
+                    "test_F1": test_f1,
                 },
-                ckpt_path,
-            )
+            }
+            if bool(getattr(args, "save_opt", 0)):
+                ckpt_obj["opt"] = trainer.opt.state_dict()
+            torch.save(ckpt_obj, ckpt_path)
             best_val_score = select_score
             best_val_f1 = val_f1
             best_val_em = val_em

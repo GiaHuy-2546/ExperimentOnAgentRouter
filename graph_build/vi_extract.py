@@ -81,10 +81,10 @@ class VietnameseKGExtractor:
             try:
                 import stanza
 
-                stanza.download("vi", processors="tokenize,pos,lemma,depparse", verbose=False)
+                stanza.download("vi", processors="tokenize,pos,depparse", verbose=False)
                 self.stanza_nlp = stanza.Pipeline(
                     lang="vi",
-                    processors="tokenize,pos,lemma,depparse",
+                    processors="tokenize,pos,depparse",
                     use_gpu=device.startswith("cuda"),
                     verbose=False,
                 )
@@ -218,7 +218,7 @@ class VietnameseKGExtractor:
             if not w:
                 continue
             if w.upos == "VERB":
-                lem = normalize_space(w.lemma or w.text).lower()
+                lem = normalize_space(getattr(w, "lemma", None) or w.text).lower()
                 if lem:
                     verbs.append(f"verb:{lem}")
             if w.deprel in ("obl", "nmod", "nsubj", "obj", "conj", "appos", "case"):

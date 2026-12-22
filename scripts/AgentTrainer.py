@@ -681,7 +681,7 @@ class Trainer:
         div_alpha = float(getattr(self.args, "diversity_alpha", 0.0))
         cost_beta = float(getattr(self.args, "cost_beta", 0.0))
         k_min = int(getattr(self.args, "adaptive_k_min", 1))
-        k_max = int(getattr(self.args, "adaptive_k_max", 12))
+        k_max = int(getattr(self.args, "adaptive_k_max", 24))
 
         all_ans_texts = []
         for idx in tqdm(range(len(graphs)), desc=f"ForwardOnce[{split_name}]"):
