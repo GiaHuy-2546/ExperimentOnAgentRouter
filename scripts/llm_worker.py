@@ -33,6 +33,7 @@ def parse_args():
     p.add_argument("--gpu", type=int, default=0, help="Only used in the timing log")
     p.add_argument("--deadline", type=float, default=0.0, help="Unix time after which no new chunk is taken")
     p.add_argument("--max_model_len", type=int, default=8000)
+    p.add_argument("--leave_gb", type=float, default=0.0, help="GPU memory left to the entity extraction while it runs on this GPU")
     return p.parse_args()
 
 
@@ -154,6 +155,7 @@ def main():
             path, chunk, reqs = got
             kind, lang = chunk["kind"], chunk["lang"]
             cfg = KIND_CFG[kind]
+            engine.set_memory(args.leave_gb if os.path.exists(os.path.join(args.work, "extracting")) else 0.0)
             t = time.time()
             replies = engine.generate([r[2] for r in reqs], [r[3] for r in reqs], max_new=int(cfg["max_tokens"][lang]),
                                       stops=cfg["stop"], temperature=float(cfg["temperature"]))

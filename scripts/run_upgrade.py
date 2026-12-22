@@ -4,9 +4,9 @@ One upgrade run on a Kaggle T4 x2 session, from datasets to report.
 
     python scripts/run_upgrade.py --run hotpotqa --mode FULL
 
-Two loops, one per GPU, always pick the most useful work that is ready: entity extraction, LLM answers, graph building,
-router training. No GPU waits for the other one: when a model is finished, the free GPU helps with the model that has
-the most work left, or starts training routers.
+Two loops, one per GPU, always pick the most useful work that is ready: LLM answers, graph building, router training.
+No GPU waits for the other one: when a model is finished, the free GPU helps with the model that has the most work left,
+or starts training routers. Entity extraction needs little memory and runs next to the first LLM of one GPU.
 
 Everything is saved as it is produced. After `--hours` no new LLM work is started, so the routers and the report still
 fit in the session.
@@ -61,6 +61,7 @@ GUESS = {"qwen2p5_3b": 0.40, "llama3p2_3b": 0.44, "phi3p5_mini": 0.65, "gemma2_2
 KIND_FACTOR = {"direct": 1.0, "reason": 1.4, "links": 0.4, "qtype": 0.3}
 BOOT = 90.0
 CHUNK_SECONDS = 240.0
+SIDE_GB = 4.0                                                # GPU memory left to the entity extraction
 
 
 def log(msg):
@@ -120,7 +121,7 @@ class Run:
         self.test = args.mode == "TEST"
         self.lock = threading.RLock()
         self.questions = {}
-        self.todo_extract = []
+        self.side = args.gpus - 1                            # GPU that also runs the entity extraction, None when that is done
         self.todo_build = list(self.tasks)
         self.extracted, self.built, self.table_done = set(), set(), set()
         self.no_graph = set()                                # datasets whose graphs failed: votes are still scored, routers are not
@@ -232,6 +233,14 @@ class Run:
             log(f"{name} FAILED (exit code {rc}) after {time.time() - t:.0f}s\n    " + "\n    ".join(x[:300] for x in tail))
         return rc, time.time() - t
 
+    def extract_all(self, gpu):
+        flag = os.path.join(self.work, "extracting")         # LLM workers on this GPU leave some memory while the file exists
+        open(flag, "w").close()
+        for task in self.tasks:
+            self.job_extract(task, gpu)
+        os.remove(flag)
+        self.side = None
+
     def job_extract(self, task, gpu):
         cfg = TASKS[task]
         rc, sec = self.sh(f"extract_{task}", ["scripts/graph_stage.py", "extract", "--work", self.work, "--task", task,
@@ -263,7 +272,7 @@ class Run:
         self.boots[llm] += 1
         name = f"llm_{llm}_gpu{gpu}_{self.boots[llm]}"
         rc, sec = self.sh(name, ["scripts/llm_worker.py", "--work", self.work, "--llm", llm, "--gpu", gpu, "--deadline", self.end_llm,
-                                 "--max_model_len", 4096 if llm == "phi3p5_mini" else 8000], gpu)
+                                 "--max_model_len", 4096 if llm == "phi3p5_mini" else 8000, "--leave_gb", SIDE_GB if gpu == self.side else 0], gpu)
         with self.lock:
             if rc:
                 self.crashes[llm] += 1
@@ -308,16 +317,16 @@ class Run:
 
     def next_job(self, gpu):
         with self.lock:
-            if self.todo_extract:
-                task = self.todo_extract.pop(0)
-                return "other", lambda: self.job_extract(task, gpu)
             if self.llm_open():
                 left = {m: self.left(m) for m in LLMS if self.crashes[m] < 3}
                 left = {m: s for m, s in left.items() if s > 0}
                 fresh = {m: s for m, s in left.items() if not self.busy[m]}
                 if fresh:
-                    # The longest model first. Models that still wait for a download come later.
+                    # The longest model first. Models that still wait for a download come later, and Phi, which needs the
+                    # most memory per token, does not share its GPU with the extraction.
                     ready = {m: s for m, s in fresh.items() if m in self.downloaded} or fresh
+                    if gpu == self.side:
+                        ready = {m: s for m, s in ready.items() if m != "phi3p5_mini"} or ready
                     m = max(ready, key=ready.get)
                     return m, lambda: self.job_llm(m, gpu)
                 help_ = {m: s for m, s in left.items() if s > 2.2 * BOOT}
@@ -331,7 +340,7 @@ class Run:
             self.add_router_jobs()
             if glob.glob(os.path.join(self.work, "router", "jobs", "*.json")):
                 return "other", lambda: self.job_train(gpu)
-            waiting = self.todo_extract or self.todo_build or sum(self.busy.values()) or self.other or len(self.table_done) < len(self.tasks)
+            waiting = self.side is not None or self.todo_build or sum(self.busy.values()) or self.other or len(self.table_done) < len(self.tasks)
             return ("wait", None) if waiting else (None, None)
 
     def add_router_jobs(self):
@@ -373,19 +382,21 @@ class Run:
 
     # ------------------------------------------------------------------ background: downloads, GPU meter, status line
     def download(self):
-        from huggingface_hub import snapshot_download
+        """In processes of their own: a download inside this process stops every other thread until it is finished."""
+        code = ("import sys; from huggingface_hub import snapshot_download as get; "
+                "get(sys.argv[1], allow_patterns=['*.json', '*.safetensors', '*.model', '*.txt', '*.jinja', '*.py'], ignore_patterns=['original/*', '*consolidated*'])")
         want = {m for t in self.tasks for m in TASKS[t]["llms"]}
         for m in sorted(want, key=lambda m: -GUESS[m]):
             for attempt in range(3):
-                try:
-                    snapshot_download(str(LLMS[m]["hf"]), allow_patterns=["*.json", "*.safetensors", "*.model", "*.txt", "*.jinja", "*.py"],
-                                      ignore_patterns=["original/*", "*consolidated*"])
+                t = time.time()
+                r = subprocess.run([sys.executable, "-c", code, str(LLMS[m]["hf"])], capture_output=True, text=True, errors="replace",
+                                   env=dict(os.environ, HF_HUB_DISABLE_PROGRESS_BARS="1"), preexec_fn=lambda: os.nice(10))
+                if r.returncode == 0:
                     self.downloaded.add(m)
+                    log(f"{m} downloaded in {time.time() - t:.0f}s")
                     break
-                except Exception as e:
-                    log(f"download of {m} failed ({type(e).__name__}), attempt {attempt + 1}")
-                    time.sleep(10)
-        log(f"models on disk: {', '.join(sorted(self.downloaded))}")
+                log(f"download of {m} failed, attempt {attempt + 1}: {r.stderr.strip()[-300:]}")
+                time.sleep(10)
 
     def monitor(self):
         every, last = (60 if self.test else 300), time.time()
@@ -418,8 +429,8 @@ class Run:
         for task in self.tasks:
             self.questions[task] = prepare(task, self.a.mode, self.work, self.a.test_n)
             self.plan_answers(task)
-            self.todo_extract.append(task)
         write_json({"run": self.a.run, "mode": self.a.mode, "tasks": self.tasks, "seeds": 1 if self.test else self.a.seeds}, os.path.join(self.work, "run.json"))
+        threading.Thread(target=self.extract_all, args=(self.side,), daemon=True).start()
         slots = [threading.Thread(target=self.slot, args=(g,)) for g in range(self.a.gpus)]
         for s in slots:
             s.start()
@@ -444,7 +455,7 @@ if __name__ == "__main__":
     p.add_argument("--seeds", type=int, default=3)
     p.add_argument("--gpus", type=int, default=2)
     p.add_argument("--trainers", type=int, default=2, help="Router training processes per GPU")
-    p.add_argument("--test_n", type=int, default=40)
+    p.add_argument("--test_n", type=int, default=14, help="Questions of a TEST run, the longest passages come on top")
     a = p.parse_args()
     a.work = a.work or f"/kaggle/working/{a.run}"
     os.chdir(ROOT)

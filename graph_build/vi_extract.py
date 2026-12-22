@@ -77,6 +77,8 @@ class VietnameseKGExtractor:
         print(f"[ViExtract] Loaded NER model: {ner_model} on {device}")
 
         self.stanza_nlp = None
+        self._wanted: Optional[List[str]] = None      # set while sentences are being collected for a batch parse
+        self._parsed: Dict[str, Any] = {}
         if use_stanza:
             try:
                 import stanza
@@ -172,15 +174,42 @@ class VietnameseKGExtractor:
                     lbl = _NER_LABEL_MAP.get(raw_lbl, "MISC")
                     ner_results_by_doc[owner_idx].append((word, lbl))
 
-        outputs = []
-        for idx, txt in enumerate(texts):
-            outputs.append(self._build_doc_triples(txt or "", ner_results_by_doc[idx], max_entities=max_entities))
-        return outputs
+        def build_all():
+            return [self._build_doc_triples(txt or "", ner_results_by_doc[idx], max_entities=max_entities) for idx, txt in enumerate(texts)]
+
+        if self.stanza_nlp is not None:
+            # First pass: only note which sentences need a parse. They are then parsed together, which keeps the GPU busy.
+            self._wanted = []
+            build_all()
+            wanted, self._wanted = list(dict.fromkeys(self._wanted)), None
+            self._parsed = self._parse_many(wanted)
+        return build_all()
+
+    def _parse_many(self, sentences: List[str], size: int = 400) -> Dict[str, Any]:
+        import stanza
+
+        out: Dict[str, Any] = {}
+        for k in range(0, len(sentences), size):
+            part = sentences[k : k + size]
+            try:
+                docs = self.stanza_nlp([stanza.Document([], text=s) for s in part])
+            except Exception as e:
+                print(f"[ViExtract][Warn] batch parse failed ({type(e).__name__}: {e}), parsing one by one")
+                continue
+            for s, doc in zip(part, docs):
+                words = doc.sentences[0].words if doc.sentences else None
+                out[s] = (words, {w.id: w for w in words}) if words else None
+        return out
 
     def _parse_stanza_sentence(self, sent_text: str):
         """Parse a Vietnamese sentence ONCE with Stanza and return (words, id2w) or None."""
         if self.stanza_nlp is None or len(sent_text) > 600:
             return None
+        if self._wanted is not None:
+            self._wanted.append(sent_text)
+            return None
+        if sent_text in self._parsed:
+            return self._parsed[sent_text]
         try:
             doc = self.stanza_nlp(sent_text)
             if not doc.sentences:

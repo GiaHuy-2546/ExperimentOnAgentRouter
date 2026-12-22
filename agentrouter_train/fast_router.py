@@ -10,9 +10,8 @@ One thing found on the way: PyG's HGTConv assumes that edge types arrive in the 
 released code passes them in the order of each graph file, so relation weights land on the wrong edges, and on different
 ones from graph to graph. `original` keeps that behaviour, `original_fixed` and `upgraded` pass the right order.
 """
-import math
 import random
-import re
+import time
 from typing import Dict, List, Optional, Sequence
 
 import numpy as np
@@ -325,9 +324,10 @@ class Router:
         s, bs = self.spec, int(self.spec["batch"])
         # The released trainer skips questions on which every agent scores the same, unless another loss term uses them.
         ids = [i for i in train_ids if self.weight_cpu[i] > 0 or s["type_ce"] or s["cost"]]
-        best, best_state, best_ep, curve = -1.0, None, 0, []
+        best, best_state, best_ep, curve, seconds = -1.0, None, 0, [], []
         params = list(self.model.parameters())
         for ep in range(1, self.epochs + 1):
+            t0 = time.time()
             self.model.train()
             self.rng.shuffle(ids)
             for k in range(0, len(ids), bs):
@@ -344,12 +344,13 @@ class Router:
             else:
                 score = float(self.table.vote(probs, vi).mean())
             curve.append(round(score, 5))
+            seconds.append(round(time.time() - t0, 2))
             if score > best + 1e-12:
                 best, best_ep = score, ep
                 best_state = {k: v.detach().clone() for k, v in self.model.state_dict().items()}
         if best_state is not None:
             self.model.load_state_dict(best_state)
-        return {"best_epoch": best_ep, "best_val": round(best, 5), "curve": curve}
+        return {"best_epoch": best_ep, "best_val": round(best, 5), "curve": curve, "questions": len(ids), "epoch_seconds": seconds}
 
     @torch.no_grad()
     def predict(self, ids: Sequence[int], batch: int = 64) -> torch.Tensor:

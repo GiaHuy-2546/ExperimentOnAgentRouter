@@ -89,12 +89,11 @@ class BatchEngine:
         heads = getattr(c, "num_key_value_heads", None) or c.num_attention_heads
         dim = getattr(c, "head_dim", None) or c.hidden_size // c.num_attention_heads
         self.kv_shape = (c.num_hidden_layers, heads, dim)
-        per_token = c.num_hidden_layers * heads * dim * 2 * torch.finfo(dtype).bits // 8
+        self.token_bytes = c.num_hidden_layers * heads * dim * 2 * torch.finfo(dtype).bits // 8
         # "eager" attention keeps a full score matrix per head in memory, so its passes are also limited by that size.
         self.max_scores = int(2.5e9 / 10 / c.num_attention_heads) if attn == "eager" else None
-        free = torch.cuda.mem_get_info(self.device)[0] if self.device.type == "cuda" else 2 ** 31
-        reading = read_budget * 80_000 + (2.5e9 if attn == "eager" else 0)
-        self.keep_budget = max(4000, int(0.92 * (free - reading) / per_token))
+        self.shrink = 1.0                                    # smaller after every out-of-memory error
+        self.set_memory()
         self.wide_residual = wide_residual
         if wide_residual:
             # Gemma 2 overflows in float16 only in the sum that runs through the layers. That sum is kept in float32,
@@ -106,6 +105,15 @@ class BatchEngine:
         self.eos.discard(None)
         self.pad = self.tok.pad_token_id if self.tok.pad_token_id is not None else next(iter(self.eos))
         self._trigger: Dict[str, torch.Tensor] = {}
+
+    def set_memory(self, leave_gb: float = 0.0):
+        """Decide how many tokens can be kept in GPU memory when `leave_gb` belongs to another process."""
+        if self.device.type == "cuda":
+            free = torch.cuda.mem_get_info(self.device)[1] - 0.6e9 - sum(p.numel() * p.element_size() for p in self.model.parameters())
+        else:
+            free = 2 ** 31
+        reading = self.read_budget * 80_000 + (2.5e9 if self.max_scores else 0)
+        self.keep_budget = max(4000, int(0.92 * self.shrink * (free - reading - leave_gb * 1e9) / self.token_bytes))
 
     # ------------------------------------------------------------------ helpers
     def _amp(self):
@@ -312,6 +320,7 @@ class BatchEngine:
             if out is None:                                  # outside the `except`, which would keep the failed tensors alive
                 torch.cuda.empty_cache()
                 todo[:0] = [ids[:len(ids) // 2], ids[len(ids) // 2:]]
+                self.shrink *= 0.9
                 self.read_budget, self.keep_budget = int(self.read_budget * 0.9), int(self.keep_budget * 0.9)
                 print(f"[engine] out of memory with {len(ids)} prompts, split in two", flush=True)
                 continue
