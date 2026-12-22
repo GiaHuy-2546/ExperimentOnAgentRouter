@@ -9,9 +9,10 @@ Gemma 2 there at all. This engine does the same work with PyTorch's memory-effic
   - text shared by several prompts (instructions, an article, the 24 link requests of one question) is read once, also
     when groups are nested: requests on one question, and among them those with the same backbone description
   - prompts are read a few at a time, then all answers that fit in GPU memory are written together
-  - finished sequences leave the batch
+  - finished sequences leave the batch, and writing a token does not copy what was read before
 """
 import contextlib
+import sys
 import time
 from collections import defaultdict
 from typing import Dict, List, Optional, Sequence
@@ -75,6 +76,42 @@ def _cache(store, rows=slice(None), have=0):
     return Cache(layers=[Reserved(k[rows], v[rows]) for k, v in store])
 
 
+def _one_token_attention(module, query, key, value, attention_mask=None, scaling=None, softcap=None, **_):
+    """
+    Attention for one new token per row. Models with fewer key/value heads than query heads (Qwen 2 to 16, Llama 8 to 24)
+    are computed on the stored heads. The library first copies the whole cache once per query head group, at every step.
+    """
+    rows, heads, _, dim = query.shape
+    q = query.reshape(rows, key.size(1), heads // key.size(1), dim)
+    w = torch.matmul(q * (dim ** -0.5 if scaling is None else scaling), key.transpose(2, 3))
+    if softcap is not None:
+        w = torch.tanh(w / softcap) * softcap
+    if attention_mask is not None:
+        w = w.masked_fill(~attention_mask, float("-inf")) if attention_mask.dtype == torch.bool else w + attention_mask
+    w = torch.softmax(w.float(), -1).to(value.dtype)
+    return torch.matmul(w, value).reshape(rows, heads, 1, dim).transpose(1, 2), None
+
+
+def _use_one_token_attention(model, attn: str):
+    def wrap(base):
+        if getattr(base, "handles_one_token", False):
+            return base
+
+        def attention(module, query, key, value, attention_mask, *args, **kwargs):
+            f = _one_token_attention if query.size(2) == 1 else base
+            return f(module, query, key, value, attention_mask, *args, **kwargs)
+
+        attention.handles_one_token = True
+        return attention
+
+    if attn == "eager":
+        code = sys.modules[type(model).__module__]
+        code.eager_attention_forward = wrap(code.eager_attention_forward)
+    else:
+        from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
+        ALL_ATTENTION_FUNCTIONS.register(attn, wrap(ALL_ATTENTION_FUNCTIONS[attn]))
+
+
 class BatchEngine:
     def __init__(self, hf_id: str, read_budget: int = 24000, wide_residual: bool = False, attn: str = "sdpa",
                  device: Optional[str] = None, dtype=torch.float16, seed: int = 0):
@@ -84,6 +121,7 @@ class BatchEngine:
         self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         self.tok = AutoTokenizer.from_pretrained(hf_id)
         self.model = AutoModelForCausalLM.from_pretrained(hf_id, dtype=dtype, attn_implementation=attn).to(self.device).eval()
+        _use_one_token_attention(self.model, attn)
         self.read_budget, self.dtype = read_budget, dtype
         c = self.model.config
         heads = getattr(c, "num_key_value_heads", None) or c.num_attention_heads

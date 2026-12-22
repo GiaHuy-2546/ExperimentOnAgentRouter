@@ -1,26 +1,34 @@
 # -*- coding: utf-8 -*-
 """
-Batched training of the project's routers for cross-validation.
+Training many of the project's routers at once, for cross-validation.
 
-`scripts/AgentTrainer.py` handles one graph per step and copies it to the GPU every time. Here every graph of a dataset
-stays on the GPU and a whole batch goes through the model at once. The models, targets, losses and epoch selection are
-unchanged: with dropout off, `forward_batch` gives the same scores as calling `model.forward` graph by graph.
+The released settings take one optimizer step per question, which leaves a GPU almost idle: five folds with three seeds
+would be fifteen long trainings in a row. Here those fifteen routers share every pass. Their weights sit side by side with
+a leading [routers] dimension, and each one keeps its own questions, their order, gradient clipping, Adam state and best
+epoch, so the result is the same as training them one after the other. The graphs of a dataset stay on the GPU.
+
+`RouterGroup.check` compares the scores with `model.forward` of the released classes.
 
 One thing found on the way: PyG's HGTConv assumes that edge types arrive in the order of the model's metadata. The
 released code passes them in the order of each graph file, so relation weights land on the wrong edges, and on different
-ones from graph to graph. `original` keeps that behaviour, `original_fixed` and `upgraded` pass the right order.
+ones from graph to graph. `original` keeps that behaviour, `original_fixed` and `upgraded` use the right order.
 """
+import math
 import random
 import time
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
 import torch.nn.functional as F
+from torch_geometric.utils import softmax
+from torch_geometric.utils.sparse import index2ptr
 
 from .model import BipartiteGraphRouter, QueryMLPRouter, RouterGNN, build_router_model
 from .routing_utils import INVALID_VOTE_ANSWERS, normalized_agent_cost_vector, parse_backbone_role
 from .text_utils import canon_for_match, exact_match, f1_score
+
+HEADS = 2                   # attention heads of the HGT layers in both graph routers
 
 # --------------------------------------------------------------------------------------------------
 # Router configurations: the released one, and the project's upgraded one with its two simpler baselines.
@@ -56,38 +64,56 @@ SPECS: Dict[str, Dict[str, object]] = {
 # --------------------------------------------------------------------------------------------------
 # Graphs of one dataset, kept on the training device
 # --------------------------------------------------------------------------------------------------
+def _ragged(start: np.ndarray, count: np.ndarray) -> np.ndarray:
+    """start[0], start[0]+1, ... (count[0] numbers), then the same for the next entry."""
+    before = np.cumsum(count) - count
+    return np.repeat(start - before, count) + np.arange(int(count.sum()))
+
+
 class GraphBatch:
-    def __init__(self, x, struct, edges, size, type_ids):
-        self.x, self.struct, self.edges, self.size, self.type_ids = x, struct, edges, size, type_ids
+    """n graphs side by side: question [n, x], agents [n, A, x], entities filled up to [n, most, x], one list of edges."""
+
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
 
 
 class GraphBank:
-    """All graphs of one dataset in a few big tensors. `batch(ids)` cuts out any set of graphs without leaving the device."""
-
     NODE_TYPES = ("question", "entity", "agent")
 
     def __init__(self, graphs: Sequence, device, type_index: Optional[Dict[str, int]] = None):
-        self.device, self.n = device, len(graphs)
+        self.device, self.n, self.graphs = device, len(graphs), graphs
         self.agent_names = [str(a) for a in graphs[0].agent_names]
         if any([str(a) for a in g.agent_names] != self.agent_names for g in graphs):
             raise ValueError("All graphs of one bank must share the same agent list.")
         self.edge_types = sorted({et for g in graphs for et in g.edge_types})
         self.node_types = sorted({nt for g in graphs for nt in g.node_types})
-        self.x, self.ptr = {}, {}
-        for nt in self.NODE_TYPES:
-            self.x[nt] = torch.cat([g[nt].x for g in graphs]).float().to(device)
-            self.ptr[nt] = np.concatenate([[0], np.cumsum([g[nt].x.size(0) for g in graphs])])
+        self.question = torch.cat([g["question"].x for g in graphs]).float().to(device)
+        self.agent = torch.stack([g["agent"].x for g in graphs]).float().to(device)
+        self.entity = torch.cat([g["entity"].x for g in graphs]).float().to(device)
         self.struct = None
         if all("struct_feat" in g["entity"] for g in graphs):
             self.struct = torch.cat([g["entity"].struct_feat for g in graphs]).float().to(device)
-        self.edge, self.edge_ptr = {}, {}
-        for et in self.edge_types:
-            parts = [g[et].edge_index if et in g.edge_types else torch.zeros((2, 0), dtype=torch.long) for g in graphs]
-            self.edge[et] = torch.cat(parts, dim=1).to(device)
-            self.edge_ptr[et] = np.concatenate([[0], np.cumsum([p.size(1) for p in parts])])
-        self.file_order = [[et for et in g.edge_types if g[et].edge_index.numel()] for g in graphs]
+        self.entity_n = np.array([g["entity"].x.size(0) for g in graphs])
+        self.entity_at = torch.from_numpy(np.cumsum(self.entity_n) - self.entity_n).to(device)
+        self.count = torch.arange(int(self.entity_n.max()), device=device)
+
+        # Edges as (type, source, target). Those that reach the question or an agent come first: the last layer needs no other.
+        number = {et: i for i, et in enumerate(self.edge_types)}
+        self.file_order = [[number[et] for et in g.edge_types if g[et].edge_index.numel()] for g in graphs]
+        self.has = np.zeros((self.n, len(self.edge_types)), bool)
+        parts, self.edge_n, self.edge_head = [], np.zeros(self.n, np.int64), np.zeros(self.n, np.int64)
+        for i, g in enumerate(graphs):
+            self.has[i, self.file_order[i]] = True
+            for t in sorted(self.file_order[i], key=lambda t: self.edge_types[t][2] == "entity"):
+                e = g[self.edge_types[t]].edge_index
+                parts.append(torch.cat([torch.full((1, e.size(1)), t), e]))
+                self.edge_n[i] += e.size(1)
+                self.edge_head[i] += e.size(1) if self.edge_types[t][2] != "entity" else 0
+        self.edge = torch.cat(parts, 1).to(device)
+        self.edge_at = np.cumsum(self.edge_n) - self.edge_n
         ids = [(type_index or {}).get(str(getattr(g, "question_type", "") or "").strip().lower(), -1) for g in graphs]
         self.type_ids = torch.tensor(ids, dtype=torch.long, device=device)
+        self._released = None
 
     @property
     def metadata(self):
@@ -95,111 +121,44 @@ class GraphBank:
 
     @property
     def in_dim(self) -> int:
-        return int(self.x["question"].size(-1))
+        return int(self.question.size(-1))
 
-    def batch(self, ids: Sequence[int]) -> GraphBatch:
-        """A single graph keeps the edge order of its file, a larger batch uses the metadata order."""
-        ids = list(ids)
-        x = {nt: torch.cat([self.x[nt][self.ptr[nt][i]:self.ptr[nt][i + 1]] for i in ids]) for nt in self.NODE_TYPES}
-        struct = None
-        if self.struct is not None:
-            p = self.ptr["entity"]
-            struct = torch.cat([self.struct[p[i]:p[i + 1]] for i in ids])
-        shift = {nt: np.concatenate([[0], np.cumsum([self.ptr[nt][i + 1] - self.ptr[nt][i] for i in ids])]) for nt in self.NODE_TYPES}
-        edges = {}
-        for et in (self.file_order[ids[0]] if len(ids) == 1 else self.edge_types):
-            e, p = self.edge[et], self.edge_ptr[et]
-            parts = [e[:, p[i]:p[i + 1]] for i in ids]
-            counts = [int(p[i + 1] - p[i]) for i in ids]
-            if sum(counts) == 0:
-                continue
-            if len(ids) == 1:
-                edges[et] = parts[0]
-                continue
-            off = np.stack([shift[et[0]][:-1], shift[et[2]][:-1]])
-            off = torch.from_numpy(np.repeat(off, counts, axis=1)).to(self.device, non_blocking=True)
-            edges[et] = torch.cat(parts, dim=1) + off
-        t = self.type_ids[ids[0]:ids[0] + 1] if len(ids) == 1 else self.type_ids[torch.tensor(ids, device=self.device)]
-        return GraphBatch(x, struct, edges, len(ids), t)
+    def pick(self, ids: np.ndarray) -> GraphBatch:
+        n, most = len(ids), int(self.entity_n[ids].max())
+        near, far = self.edge_head[ids], self.edge_n[ids] - self.edge_head[ids]
+        rows = np.stack([np.concatenate([_ragged(self.edge_at[ids], near), _ragged(self.edge_at[ids] + near, far)]),
+                         np.concatenate([np.repeat(np.arange(n), near), np.repeat(np.arange(n), far)])])
+        rows = torch.from_numpy(rows).to(self.device, non_blocking=True)
+        at = torch.from_numpy(ids).to(self.device, non_blocking=True)
+        # Entity rows past the end of a graph hold a neighbour's features. No edge leads to them, so they change nothing.
+        ent = (self.entity_at[at].unsqueeze(1) + self.count[:most]).clamp(max=self.entity.size(0) - 1)
+        kind, src, dst = self.edge[:, rows[0]]
+        return GraphBatch(at=at, n=n, most=most, question=self.question[at], agent=self.agent[at], entity=self.entity[ent],
+                          struct=None if self.struct is None else self.struct[ent], kind=kind, src=src, dst=dst, slot=rows[1],
+                          near=int(near.sum()), type_ids=self.type_ids[at])
 
-
-# --------------------------------------------------------------------------------------------------
-# Forward pass for a batch: returns [graphs, agents] scores
-# --------------------------------------------------------------------------------------------------
-def _agent_ids(model, agent_names: Sequence[str], device):
-    cached = getattr(model, "_fast_agent_ids", None)
-    if cached is None:
-        bb, ro = [], []
-        for name in agent_names:
-            b, r = parse_backbone_role(name)
-            bb.append(model._bb2id[RouterGNN._norm(b)])
-            ro.append(model._role2id[RouterGNN._norm(r)])
-        cached = (torch.tensor(bb, device=device), torch.tensor(ro, device=device))
-        model._fast_agent_ids = cached
-    return cached
-
-
-def _factor_scores(model, qx, agent_names, device):
-    bb, ro = _agent_ids(model, agent_names, device)
-    s_bb = model.bb_scorer(model.dropout(torch.tanh(model.bb_head_q(qx) * model.bb_head_e(model.bb_emb(bb))))).squeeze(-1)
-    s_ro = model.role_scorer(model.dropout(torch.tanh(model.role_head_q(qx) * model.role_head_e(model.role_emb(ro))))).squeeze(-1)
-    return model.alpha_bb * s_bb + model.alpha_role * s_ro
-
-
-def forward_batch(model, b: GraphBatch, agent_names: Sequence[str]) -> Dict[str, Optional[torch.Tensor]]:
-    n, n_ag, dev = b.size, len(agent_names), b.x["question"].device
-
-    if isinstance(model, QueryMLPRouter):
-        logits = model.net(b.x["question"])
-        if model.learnable_temp:
-            logits = logits * torch.exp(model.log_logit_scale).clamp(0.25, 6.0)
-        return {"logits": logits, "task_logits": None, "type_logits": None}
-
-    if isinstance(model, BipartiteGraphRouter):
-        out = {"question": model.lin_q(b.x["question"]), "agent": model.lin_a(b.x["agent"])}
-        a_idx = torch.arange(n * n_ag, device=dev)
-        q_idx = torch.arange(n, device=dev).repeat_interleave(n_ag)
-        ei = {("question", "q2agent", "agent"): torch.stack([q_idx, a_idx]),
-              ("agent", "q2agent_rev", "question"): torch.stack([a_idx, q_idx])}
-        for li, conv in enumerate(model.convs):
-            nxt = conv(out, ei)
-            if model.use_residual:
-                out = {k: model.norms[li][k](out[k] + model.dropout(nxt[k])) for k in out}
-            else:
-                out = {k: model.dropout(nxt[k]) for k in out}
-        qx, a = out["question"].unsqueeze(1), out["agent"].view(n, n_ag, -1)
-        logits = model.scorer(model.dropout(torch.tanh(model.head_q(qx) * model.head_a(a)))).squeeze(-1)
-        if model.factorized:
-            logits = logits + _factor_scores(model, qx, agent_names, dev)
-        if model.learnable_temp:
-            logits = logits * torch.exp(model.log_logit_scale).clamp(0.25, 6.0)
-        return {"logits": logits, "task_logits": None, "type_logits": None}
-
-    e = model.lin_e(b.x["entity"])
-    if model.lin_e_struct is not None and b.struct is not None:
-        e = e + model.lin_e_struct(b.struct)
-    x = {"question": model.lin_q(b.x["question"]), "entity": e, "agent": model.lin_a(b.x["agent"])}
-    x = model._run_convs(x, b.edges, device_str=dev.type)
-    q, a = x["question"], x["agent"].view(n, n_ag, -1)
-    qx, ah = q.unsqueeze(1), model.head_a(a)
-    logits = model.scorer(model.dropout(torch.tanh(model.head_q(qx) * ah))).squeeze(-1)
-    if model.factorized:
-        logits = logits + _factor_scores(model, qx, agent_names, dev)
-
-    type_logits = model.task_head(q)
-    if model.online_type:
-        t_vec = F.softmax(type_logits, dim=-1) @ model.type_emb.weight
-    else:
-        known = b.type_ids >= 0
-        t_vec = torch.where(known.unsqueeze(-1), model.type_emb(b.type_ids.clamp(min=0)), model.type_proj(q))
-    task_logits = model.scorer_t(model.dropout(torch.tanh(model.head_t(t_vec).unsqueeze(1) * ah))).squeeze(-1)
-    if model.online_type:
-        logits = logits + model.gamma_task * task_logits
-    if model.learnable_temp:
-        logits = logits * torch.exp(model.log_logit_scale).clamp(0.25, 6.0)
-    elif model.use_instance_norm:
-        logits = (logits - logits.mean(-1, keepdim=True)) / (logits.std(-1, unbiased=False, keepdim=True) + 1e-6)
-    return {"logits": logits, "task_logits": task_logits, "type_logits": type_logits}
+    def released_order(self) -> torch.Tensor:
+        """
+        [graphs, heads, edge types] -> number of the relation weight that the released code really applies.
+        The library cuts the source rows with `index2ptr`, which needs sorted types. They are not, so the cuts are off.
+        """
+        if self._released is None:
+            E = len(self.edge_types)
+            table = np.tile(np.arange(HEADS * E).reshape(1, HEADS, E), (self.n, 1, 1))
+            for i, order in enumerate(self.file_order):
+                rows = {"question": 1, "agent": len(self.agent_names), "entity": int(self.entity_n[i])}
+                parts = [(h, t, rows[self.edge_types[t][0]]) for h in range(HEADS) for t in order]
+                types = torch.cat([torch.full((m,), h * E + t) for h, t, m in parts])
+                cut = index2ptr(types.to(self.device), HEADS * E).tolist()
+                at = 0
+                for h, t, m in parts:
+                    used = {max(w for w in range(HEADS * E) if cut[w] <= row < cut[w + 1]) for row in (at, at + m - 1)}
+                    if len(used) != 1:
+                        raise RuntimeError("one edge type got two relation weights")
+                    table[i, h, t] = used.pop()
+                    at += m
+            self._released = torch.from_numpy(table).to(self.device)
+        return self._released
 
 
 # --------------------------------------------------------------------------------------------------
@@ -247,7 +206,7 @@ class AnswerTable:
 
 
 # --------------------------------------------------------------------------------------------------
-# Loss and training loop
+# Loss
 # --------------------------------------------------------------------------------------------------
 def soft_targets(f1: torch.Tensor, tau: float, eps: float = 1e-3) -> torch.Tensor:
     p = torch.softmax(f1 / tau, dim=-1)
@@ -263,18 +222,25 @@ def _kl(logits: torch.Tensor, target: torch.Tensor, mode: str) -> torch.Tensor:
     return (target * (target.log() - torch.log(torch.softmax(logits, -1) + 1e-9))).sum(-1) / logits.size(-1)
 
 
-class Router:
-    """One router trained on one split of one dataset."""
+# --------------------------------------------------------------------------------------------------
+# A group of routers of one kind, trained side by side
+# --------------------------------------------------------------------------------------------------
+class RouterGroup:
+    """`fits` holds one (seed, train ids, validation ids) per router."""
 
-    def __init__(self, spec: Dict[str, object], bank: GraphBank, table: AnswerTable, agent_names: Sequence[str],
-                 dataset: str, seed: int, costs: Optional[Dict[str, float]] = None, epochs: Optional[int] = None):
+    def __init__(self, spec: Dict[str, object], bank: GraphBank, table: "AnswerTable", agent_names: Sequence[str], dataset: str,
+                 fits: Sequence[Tuple[int, Sequence[int], Sequence[int]]], costs: Optional[Dict[str, float]] = None,
+                 epochs: Optional[int] = None, dropout: float = 0.2):
         self.spec, self.bank, self.table, self.names = spec, bank, table, list(agent_names)
-        self.dev, self.epochs = bank.device, int(epochs or spec["epochs"])
-        random.seed(seed); np.random.seed(seed); torch.manual_seed(seed)
-        self.rng = random.Random(seed)
+        self.dev, self.epochs, self.m, self.dropout = bank.device, int(epochs or spec["epochs"]), len(fits), dropout
+        self.training = False
+        self.rng = [random.Random(seed) for seed, _, _ in fits]
 
         bbs = sorted({RouterGNN._norm(parse_backbone_role(a)[0]) for a in self.names})
         roles = sorted({RouterGNN._norm(parse_backbone_role(a)[1]) for a in self.names})
+        self.bb_of = torch.tensor([bbs.index(RouterGNN._norm(parse_backbone_role(a)[0])) for a in self.names], device=self.dev)
+        self.role_of = torch.tensor([roles.index(RouterGNN._norm(parse_backbone_role(a)[1])) for a in self.names], device=self.dev)
+        self.n_bb = len(bbs)
         cfg = dict(spec["model"])
         struct = int(bank.struct.size(-1)) if cfg.pop("struct", False) and bank.struct is not None else 0
         shape = dict(in_dim=bank.in_dim, hid_dim=256, dropout=0.2, dataset_name=dataset, **cfg)
@@ -283,8 +249,13 @@ class Router:
         else:
             shape.update(num_layers=2, metadata=bank.metadata, num_backbones=len(bbs), num_roles=len(roles),
                          bb_vocab=bbs, role_vocab=roles, struct_feat_dim=struct)
-        self.model = build_router_model(str(spec["arch"]), **shape).to(self.dev)
-        self.opt = torch.optim.AdamW(self.model.parameters(), lr=float(spec["lr"]), weight_decay=1e-4, fused=self.dev.type == "cuda")
+        nets = []
+        for seed, _, _ in fits:                             # the released classes set the starting weights
+            random.seed(seed); np.random.seed(seed); torch.manual_seed(seed)
+            nets.append(build_router_model(str(spec["arch"]), **shape))
+        self.net = nets[0]
+        self._stack([dict(n.named_parameters()) for n in nets])
+        self.opt = torch.optim.AdamW(self.rows, lr=float(spec["lr"]), weight_decay=1e-4, fused=self.dev.type == "cuda")
         self.sched = None
         if spec["cosine"] and self.epochs > 1:
             self.sched = torch.optim.lr_scheduler.CosineAnnealingLR(self.opt, T_max=self.epochs, eta_min=float(spec["lr"]) * 0.05)
@@ -293,73 +264,325 @@ class Router:
         self.target = soft_targets(f1, float(spec["tau"]))
         spread = f1.max(1).values - f1.min(1).values
         self.weight = torch.where(spread < 1e-4, torch.zeros_like(spread), spread.clamp(min=0.25)) if spec["disagreement"] else torch.ones_like(spread)
-        self.weight_cpu = self.weight.tolist()
         self.cost = torch.tensor(normalized_agent_cost_vector(self.names, costs), device=self.dev)
-        self.bb_of = torch.tensor([bbs.index(RouterGNN._norm(parse_backbone_role(a)[0])) for a in self.names], device=self.dev)
-        self.n_bb = len(bbs)
+        # The released trainer skips questions on which every agent scores the same, unless another loss term uses them.
+        use = self.weight.cpu().numpy() > 0
+        self.train_ids = [[int(i) for i in train if use[i] or spec["type_ce"] or spec["cost"]] for _, train, _ in fits]
+        self.val_ids = [list(val) for _, _, val in fits]
 
-    def _loss(self, ids: List[int]) -> torch.Tensor:
+    # ---------------------------------------------------------------- weights
+    def _stack(self, params: List[Dict[str, torch.nn.Parameter]]):
+        """
+        One long row of weights per router, with only those the model uses. The relation priors (`p_rel`) are kept apart,
+        because the library leaves them out of an optimizer step when a graph has no edge of that type.
+        """
+        full = {k: torch.stack([p[k].detach() for p in params]).to(self.dev) for k in params[0]}
+        prior = [k for k in full if ".p_rel." in k]
+        self.prior = None
+        if prior:
+            types = self.net.convs[0].edge_types
+            rows = [[full[f"convs.{li}.p_rel.{'__'.join(et)}"].view(self.m, HEADS) for et in types] for li in range(len(self.net.convs))]
+            self.prior = torch.stack([torch.stack(r, 1) for r in rows], 1).requires_grad_()       # [routers, layers, types, heads]
+            self.prior_state = [torch.zeros_like(self.prior), torch.zeros_like(self.prior), torch.zeros(*self.prior.shape[:3], 1, device=self.dev)]
+        self.used, seen = [k for k in full if k not in prior], set()
+
+        class Watch(dict):
+            def __getitem__(self, k):
+                seen.add(k)
+                return dict.__getitem__(self, k)
+
+        self.p = Watch(full)
+        with torch.no_grad():
+            self.forward(np.zeros((self.m, 1), np.int64))
+        self.used = [k for k in self.used if k in seen]
+        self.shapes = [full[k].shape for k in self.used]
+        self.flat = torch.cat([full[k].reshape(self.m, -1) for k in self.used], 1).contiguous().requires_grad_()
+        self.rows = [self.flat.data[j] for j in range(self.m)]
+        self.p = None
+
+    def _open(self):
+        parts = self.flat.split([s[1:].numel() for s in self.shapes], 1)
+        self.p = {k: x.view(s) for k, x, s in zip(self.used, parts, self.shapes)}
+
+    def released(self, j: int) -> torch.nn.Module:
+        """Router j as an instance of the released class."""
+        state = dict(self.net.state_dict())
+        with torch.no_grad():
+            self._open()
+            state.update({k: x[j].clone() for k, x in self.p.items()})
+            if self.prior is not None:
+                for li, conv in enumerate(self.net.convs):
+                    for t, et in enumerate(conv.edge_types):
+                        state[f"convs.{li}.p_rel.{'__'.join(et)}"] = self.prior[j, li, t].view(1, HEADS).clone()
+        self.net.load_state_dict(state)
+        return self.net.to(self.dev).eval()
+
+    @torch.no_grad()
+    def check(self, graphs: int = 4) -> float:
+        """Largest difference between these scores and `model.forward` of the released class."""
+        self.training, worst = False, 0.0
+        picks = np.linspace(0, self.bank.n - 1, min(graphs, self.bank.n)).astype(np.int64)
+        for j in sorted({0, self.m - 1}):
+            net = self.released(j)
+            for i in picks:
+                g = self.bank.graphs[i].clone()
+                for et in [et for et in g.edge_types if not g[et].edge_index.numel()]:
+                    del g[et]
+                self._open()
+                mine = self.forward(np.full((self.m, 1), i))["logits"][j, 0]
+                worst = max(worst, float((net(g.to(self.dev))["logits"] - mine).abs().max()))
+        return worst
+
+    # ---------------------------------------------------------------- layers, all with [routers, graphs per router, nodes, size]
+    def _lin(self, name: str, x: torch.Tensor) -> torch.Tensor:
+        w = self.p[name + ".weight"]
+        y = torch.baddbmm(self.p[name + ".bias"].unsqueeze(1), x.reshape(self.m, -1, x.size(-1)), w.transpose(1, 2))
+        return y.view(*x.shape[:-1], w.size(1))
+
+    def _norm(self, name: str, x: torch.Tensor) -> torch.Tensor:
+        one = [self.m] + [1] * (x.dim() - 2) + [-1]
+        return F.layer_norm(x, x.shape[-1:]) * self.p[name + ".weight"].view(one) + self.p[name + ".bias"].view(one)
+
+    def _drop(self, x: torch.Tensor) -> torch.Tensor:
+        return F.dropout(x, self.dropout, self.training)
+
+    def _scalar(self, name: str) -> torch.Tensor:
+        return self.p[name].view(self.m, 1, 1)
+
+    def _links(self, sizes: Dict[str, int], types, b, order=None):
+        """Where each edge finds its source row (one row per edge type and source node) and its target node."""
+        r, kinds = b.n // self.m, list(sizes)
+        start = dict(zip(kinds, np.cumsum([0] + list(sizes.values()))[:-1]))
+        starts = {k: [t for t, et in enumerate(types) if et[0] == k] for k in kinds}
+        look, base = np.zeros((4, len(types)), np.int64), 0
+        for k, ts in starts.items():
+            for g, t in enumerate(ts):
+                step = sizes[k] * (len(ts) if order is not None else 1)
+                look[:, t] = (base + g * sizes[k] * (1 if order is not None else r), len(ts) * r * sizes[k], step, start[types[t][2]])
+            base += self.m * r * len(ts) * sizes[k]
+        first, per_router, per_graph, into = torch.from_numpy(look).to(self.dev, non_blocking=True)[:, b.kind]
+        router = torch.div(b.slot, r, rounding_mode="floor")
+        nodes = sum(sizes.values())
+        return dict(sizes=sizes, starts={k: ts for k, ts in starts.items() if ts}, ends={et[2] for et in types}, nodes=nodes, r=r, order=order,
+                    row=first + router * per_router + (b.slot - router * r) * per_graph + b.src, to=b.slot * nodes + into + b.dst,
+                    router=router, kind=b.kind, near=b.near, types=len(types))
+
+    def _hgt(self, li: int, x: Dict[str, torch.Tensor], ln: Dict[str, object], last: bool) -> Dict[str, Optional[torch.Tensor]]:
+        """PyG's HGTConv for a group of routers."""
+        m, r, H, D = self.m, ln["r"], HEADS, x["question"].size(-1)
+        d, c = D // H, f"convs.{li}."
+        kqv = {k: self._lin(f"{c}kqv_lin.lins.{k}", v) for k, v in x.items()}
+        rel = torch.stack([self.p[c + "k_rel.weight"], self.p[c + "v_rel.weight"]], 2)              # [routers, heads*types, 2, d, d]
+        rows = []
+        for k, ts in ln["starts"].items():
+            n, ts = ln["sizes"][k], torch.tensor(ts, device=self.dev)
+            if ln["order"] is None:
+                w, b, n = rel.view(m, H, ln["types"], 2, d, d)[:, :, ts], m, n * r
+            else:
+                who = torch.arange(m, device=self.dev).repeat_interleave(r).view(-1, 1, 1)
+                w, b = rel[who, ln["order"][:, :, ts]], m * r
+            z = kqv[k].reshape(b, n, 3, H, d).permute(0, 3, 2, 1, 4)[:, :, ::2]                      # keys and values
+            rows.append((z.unsqueeze(2) @ w).permute(0, 2, 4, 3, 1, 5).reshape(-1, 2, H, d))
+        cut = ln["near"] if last else ln["row"].numel()
+        to = ln["to"][:cut]
+        key, val = torch.cat(rows)[ln["row"][:cut]].unbind(1)
+        q = torch.cat([v[..., D:2 * D] for v in kqv.values()], 2).reshape(-1, H, d)[to]
+        a = (q * key).sum(-1) * self.prior[ln["router"][:cut], li, ln["kind"][:cut]] / math.sqrt(d)
+        a = softmax(a, to, num_nodes=m * r * ln["nodes"])
+        out = torch.zeros(m * r * ln["nodes"], D, device=self.dev).index_add_(0, to, (val * a.unsqueeze(-1)).flatten(1))
+        out = out.view(m, r, ln["nodes"], D).split(list(ln["sizes"].values()), 2)
+        new = {}
+        for (k, v), o in zip(x.items(), out):
+            if last and k == "entity":
+                continue                                    # nothing reads the entities after the last layer
+            new[k] = None
+            if k in ln["ends"]:
+                s = self.p[f"{c}skip.{k}"].sigmoid().view(m, 1, 1, 1)
+                new[k] = s * self._lin(f"{c}out_lin.lins.{k}", F.gelu(o)) + (1 - s) * v
+        return new
+
+    def _convs(self, x, ln, residual: bool, norms: str):
+        layers = len(self.net.convs)
+        for li in range(layers):
+            new = self._hgt(li, x, ln, li == layers - 1)
+            if residual:
+                x = {k: self._norm(f"{norms}.{li}.{k}", x[k] if v is None else x[k] + self._drop(v)) for k, v in new.items()}
+            else:
+                x = {k: self._drop(x[k] if v is None else v) for k, v in new.items()}
+        return x["question"], x["agent"]
+
+    def _factors(self, q: torch.Tensor) -> torch.Tensor:
+        total = 0.0
+        for part, ids in (("bb", self.bb_of), ("role", self.role_of)):
+            e = self._lin(f"{part}_head_e", self.p[f"{part}_emb.weight"][:, ids]).unsqueeze(1)
+            total = total + self._scalar(f"alpha_{part}") * self._lin(f"{part}_scorer", self._drop(torch.tanh(self._lin(f"{part}_head_q", q) * e))).squeeze(-1)
+        return total
+
+    def _scale(self, logits: torch.Tensor) -> torch.Tensor:
+        return logits * torch.exp(self._scalar("log_logit_scale")).clamp(0.25, 6.0)
+
+    def forward(self, ids: np.ndarray) -> Dict[str, Optional[torch.Tensor]]:
+        """ids [routers, r] -> scores [routers, r, agents]."""
+        m, r = ids.shape
+        b, net = self.bank.pick(ids.reshape(-1)), self.net
+        out = {"task_logits": None, "type_logits": None, "type_ids": b.type_ids.view(m, r)}
+        side = lambda x: x.view(m, r, -1, x.size(-1))
+
+        if isinstance(net, QueryMLPRouter):
+            h = side(b.question).squeeze(2)
+            for i in (0, 4):
+                h = self._drop(F.gelu(self._norm(f"net.{i + 1}", self._lin(f"net.{i}", h))))
+            h = self._lin("net.8", h)
+            return dict(out, logits=self._scale(h) if net.learnable_temp else h)
+
+        n_ag = len(self.names)
+        if isinstance(net, BipartiteGraphRouter):
+            x = {"question": self._lin("lin_q", side(b.question)), "agent": self._lin("lin_a", side(b.agent))}
+            slot = torch.arange(b.n, device=self.dev).repeat_interleave(n_ag).repeat(2)
+            ag, zero = torch.arange(n_ag, device=self.dev).repeat(b.n), torch.zeros(b.n * n_ag, dtype=torch.long, device=self.dev)
+            e = GraphBatch(n=b.n, slot=slot, kind=torch.cat([zero, zero + 1]), src=torch.cat([zero, ag]), dst=torch.cat([ag, zero]), near=2 * b.n * n_ag)
+            q, a = self._convs(x, self._links({"question": 1, "agent": n_ag}, net.convs[0].edge_types, e), net.use_residual, "norms")
+            logits = self._lin("scorer", self._drop(torch.tanh(self._lin("head_q", q) * self._lin("head_a", a)))).squeeze(-1)
+            if net.factorized:
+                logits = logits + self._factors(q)
+            return dict(out, logits=self._scale(logits) if net.learnable_temp else logits)
+
+        e = self._lin("lin_e", side(b.entity))
+        if net.lin_e_struct is not None and b.struct is not None:
+            e = e + self._lin("lin_e_struct.2", F.gelu(self._lin("lin_e_struct.0", side(b.struct))))
+        x = {"question": self._lin("lin_q", side(b.question)), "entity": e, "agent": self._lin("lin_a", side(b.agent))}
+        order = None if net.fix_edge_order else self.bank.released_order()[b.at]
+        ln = self._links({"question": 1, "entity": b.most, "agent": n_ag}, self.bank.edge_types, b, order)
+        q, a = self._convs(x, ln, net.use_residual, "res_norms")
+        ah = self._lin("head_a", a)
+        logits = self._lin("scorer", self._drop(torch.tanh(self._lin("head_q", q) * ah))).squeeze(-1)
+        if net.factorized:
+            logits = logits + self._factors(q)
+        q = q.squeeze(2)
+        if net.online_type:
+            out["type_logits"] = self._lin("task_head.2", F.gelu(self._lin("task_head.0", q)))
+            kind = F.softmax(out["type_logits"], -1) @ self.p["type_emb.weight"]
+        else:
+            t = out["type_ids"]
+            known = self.p["type_emb.weight"][torch.arange(m, device=self.dev).unsqueeze(1), t.clamp(min=0)]
+            kind = torch.where((t >= 0).unsqueeze(-1), known, self._lin("type_proj", q))
+        out["task_logits"] = self._lin("scorer_t", self._drop(torch.tanh(self._lin("head_t", kind).unsqueeze(2) * ah))).squeeze(-1)
+        if net.online_type:
+            logits = logits + self._scalar("gamma_task") * out["task_logits"]
+        if net.learnable_temp:
+            logits = self._scale(logits)
+        elif net.use_instance_norm:
+            logits = (logits - logits.mean(-1, keepdim=True)) / (logits.std(-1, unbiased=False, keepdim=True) + 1e-6)
+        return dict(out, logits=logits)
+
+    # ---------------------------------------------------------------- training
+    def loss(self, ids: np.ndarray) -> torch.Tensor:
+        """Sum over routers. An id of -1 is an empty place."""
         s = self.spec
-        b = self.bank.batch(ids)
-        out = forward_batch(self.model, b, self.names)
-        idx = torch.tensor(ids, device=self.dev)
-        w, tgt, logits = self.weight[idx], self.target[idx], out["logits"]
+        self._open()
+        out = self.forward(np.maximum(ids, 0))
+        at = torch.from_numpy(np.maximum(ids, 0)).to(self.dev, non_blocking=True)
+        real = torch.from_numpy((ids >= 0).astype(np.float32)).to(self.dev, non_blocking=True)
+        w, tgt, logits = self.weight[at], self.target[at], out["logits"]
         probs = torch.softmax(logits, -1)
         loss = _kl(logits, tgt, str(s["kl"]))
         if out["task_logits"] is not None:
             loss = loss + float(s["task_kl"]) * _kl(out["task_logits"], tgt, str(s["kl"]))
         loss = w * loss
         if s["type_ce"] and out["type_logits"] is not None:
-            known = b.type_ids >= 0
-            ce = F.cross_entropy(out["type_logits"], b.type_ids.clamp(min=0), label_smoothing=0.05, reduction="none")
-            loss = loss + float(s["type_ce"]) * ce * known
+            t = out["type_ids"]
+            ce = F.cross_entropy(out["type_logits"].flatten(0, 1), t.clamp(min=0).flatten(), label_smoothing=0.05, reduction="none")
+            loss = loss + float(s["type_ce"]) * ce.view_as(loss) * (t >= 0)
         if s["bb_entropy"]:
-            mass = torch.zeros(len(ids), self.n_bb, device=self.dev).index_add_(1, self.bb_of, probs)
+            mass = torch.zeros(*logits.shape[:2], self.n_bb, device=self.dev).index_add_(2, self.bb_of, probs)
             loss = loss - w * float(s["bb_entropy"]) * -(mass * (mass + 1e-9).log()).sum(-1)
         if s["cost"]:
             loss = loss + float(s["cost"]) * (probs * self.cost).sum(-1)
-        return loss.sum() / int(s["batch"])
+        return (loss * real).sum() / int(s["batch"])
 
-    def fit(self, train_ids: Sequence[int], val_ids: Sequence[int]) -> Dict[str, object]:
-        s, bs = self.spec, int(self.spec["batch"])
-        # The released trainer skips questions on which every agent scores the same, unless another loss term uses them.
-        ids = [i for i in train_ids if self.weight_cpu[i] > 0 or s["type_ce"] or s["cost"]]
-        best, best_state, best_ep, curve, seconds = -1.0, None, 0, [], []
-        params = list(self.model.parameters())
-        for ep in range(1, self.epochs + 1):
-            t0 = time.time()
-            self.model.train()
-            self.rng.shuffle(ids)
-            for k in range(0, len(ids), bs):
-                self.opt.zero_grad(set_to_none=True)
-                self._loss(ids[k:k + bs]).backward()
-                torch.nn.utils.clip_grad_norm_([p for p in params if p.grad is not None], 1.0)
-                self.opt.step()
-            if self.sched is not None:
-                self.sched.step()
-            probs = self.predict(val_ids)
-            vi = torch.tensor(list(val_ids), device=self.dev)
-            if s["val_metric"] == "expected_f1":
-                score = float((probs * self.table.f1[vi]).sum(1).mean())
+    def step(self, ids: np.ndarray):
+        """One optimizer step for every router that still has questions in this epoch."""
+        self.loss(ids).backward()
+        g, on = self.flat.grad, (ids >= 0).any(1)
+        norm = torch.linalg.vector_norm(g, dim=1)
+        if self.prior is not None:
+            norm = torch.sqrt(norm ** 2 + self.prior.grad.square().sum((1, 2, 3)))
+        scale = (1.0 / (norm + 1e-6)).clamp(max=1.0)
+        g.mul_(scale.unsqueeze(1))
+        for j, row in enumerate(self.rows):
+            row.grad = g[j] if on[j] else None
+        self.opt.step()
+        if self.prior is not None:
+            if isinstance(self.net, BipartiteGraphRouter):
+                has = np.repeat(on[:, None], self.prior.size(2), 1)
             else:
-                score = float(self.table.vote(probs, vi).mean())
-            curve.append(round(score, 5))
-            seconds.append(round(time.time() - t0, 2))
-            if score > best + 1e-12:
-                best, best_ep = score, ep
-                best_state = {k: v.detach().clone() for k, v in self.model.state_dict().items()}
-        if best_state is not None:
-            self.model.load_state_dict(best_state)
-        return {"best_epoch": best_ep, "best_val": round(best, 5), "curve": curve, "questions": len(ids), "epoch_seconds": seconds}
+                has = (self.bank.has[np.maximum(ids, 0)] & (ids >= 0)[..., None]).any(1)
+            self._step_prior(self.prior.grad * scale.view(-1, 1, 1, 1), torch.from_numpy(has).to(self.dev, non_blocking=True))
+            self.prior.grad = None
+        self.flat.grad = None
 
     @torch.no_grad()
-    def predict(self, ids: Sequence[int], batch: int = 64) -> torch.Tensor:
-        self.model.eval()
-        ids = list(ids)
-        if isinstance(self.model, RouterGNN) and not self.model.fix_edge_order:
-            batch = 1                                       # the released behaviour depends on each graph's own file
-        return torch.cat([torch.softmax(forward_batch(self.model, self.bank.batch(ids[k:k + batch]), self.names)["logits"], -1)
-                          for k in range(0, len(ids), batch)])
+    def _step_prior(self, g: torch.Tensor, has: torch.Tensor):
+        """AdamW as in torch, but only for the edge types that were present."""
+        group = self.opt.param_groups[0]
+        (b1, b2), lr, eps, decay = group["betas"], group["lr"], group["eps"], group["weight_decay"]
+        m, v, t = self.prior_state
+        has = has.view(has.size(0), 1, has.size(1), 1)
+        t += has
+        m.copy_(torch.where(has, b1 * m + (1 - b1) * g, m))
+        v.copy_(torch.where(has, b2 * v + (1 - b2) * g * g, v))
+        move = m / (1 - b1 ** t) / ((v / (1 - b2 ** t)).sqrt() + eps)
+        self.prior.copy_(torch.where(has, self.prior * (1 - lr * decay) - lr * move, self.prior))
+
+    def fit(self) -> List[Dict[str, object]]:
+        bs = int(self.spec["batch"])
+        best = [dict(best_epoch=0, best_val=-1.0, curve=[], questions=len(t)) for t in self.train_ids]
+        keep, keep_prior, seconds = self.flat.detach().clone(), None if self.prior is None else self.prior.detach().clone(), []
+        for ep in range(1, self.epochs + 1):
+            t0 = time.time()
+            self.training = True
+            plan = np.full((self.m, math.ceil(max(map(len, self.train_ids)) / bs) * bs), -1, np.int64)
+            for j, ids in enumerate(self.train_ids):
+                self.rng[j].shuffle(ids)
+                plan[j, :len(ids)] = ids
+            for k in range(0, plan.shape[1], bs):
+                self.step(plan[:, k:k + bs])
+            if self.sched is not None:
+                self.sched.step()
+            for j, (score, probs) in enumerate(zip(self._scores(), best)):
+                probs["curve"].append(round(score, 5))
+                if score > probs["best_val"] + 1e-12:
+                    probs.update(best_val=score, best_epoch=ep)
+                    keep[j].copy_(self.flat.data[j])
+                    if self.prior is not None:
+                        keep_prior[j].copy_(self.prior.data[j])
+            seconds.append(round(time.time() - t0, 2))
+        self.flat.data.copy_(keep)
+        if self.prior is not None:
+            self.prior.data.copy_(keep_prior)
+        self.epoch_seconds = seconds
+        return [dict(b, best_val=round(b["best_val"], 5)) for b in best]
+
+    def _scores(self) -> List[float]:
+        """Validation score of every router."""
+        out = []
+        for probs, ids in zip(self.predict(self.val_ids), self.val_ids):
+            at = torch.tensor(ids, device=self.dev)
+            out.append((probs * self.table.f1[at]).sum(1).mean() if self.spec["val_metric"] == "expected_f1" else self.table.vote(probs, at).mean())
+        return torch.stack(out).tolist()
+
+    @torch.no_grad()
+    def predict(self, ids: Sequence[Sequence[int]], at_once: int = 16) -> List[torch.Tensor]:
+        """Agent weights for each router's own list of questions."""
+        self.training = False
+        if not any(map(len, ids)):
+            return [torch.zeros(0, len(self.names), device=self.dev) for _ in ids]
+        self._open()
+        plan = np.zeros((self.m, max(map(len, ids))), np.int64)
+        for j, x in enumerate(ids):
+            plan[j, :len(x)] = x
+        out = torch.cat([torch.softmax(self.forward(plan[:, k:k + at_once])["logits"], -1) for k in range(0, plan.shape[1], at_once)], 1)
+        return [out[j, :len(x)] for j, x in enumerate(ids)]
 
 
 # --------------------------------------------------------------------------------------------------

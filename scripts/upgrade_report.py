@@ -134,12 +134,11 @@ def make_tables(work, task, cfg, seeds, folds, epochs=None):
             write_json({"task": task, "pool": pool, "agents": have, "qids": [q["qid"] for q in ans.questions], "gold": ans.gold,
                         "groups": ans.groups, "answers": {view: ans.matrix(view, have)}}, os.path.join(work, "router", name))
             for spec in specs:
-                for seed in range(seeds):
-                    jobs.append({"name": f"{task}__{pool}__{view}__{spec}__s{seed}", "task": task, "pool": pool, "reading": view,
-                                 "spec": spec, "seed": seed, "folds": folds, "epochs": epochs, "table": name})
+                jobs.append({"name": f"{task}__{pool}__{view}__{spec}", "task": task, "pool": pool, "reading": view,
+                             "spec": spec, "seeds": seeds, "folds": folds, "epochs": epochs, "table": name})
     main_pool = next(iter(pools_of(task, cfg)))
     slow = {"original": 0, "original_fixed": 1, "upgraded": 2, "bipartite": 3, "mlp": 4}
-    jobs.sort(key=lambda j: (j["seed"], j["pool"] != main_pool, slow[j["spec"]]))
+    jobs.sort(key=lambda j: (j["pool"] != main_pool, slow[j["spec"]]))
     return jobs
 
 
@@ -241,12 +240,11 @@ def score_task(work, task, cfg):
                 continue
             t = read_json(path)
             table, names = AnswerTable(t["answers"][v], t["gold"]), t["agents"]
-            runs = defaultdict(list)
-            folds = None
+            runs, folds = {}, None
             for f in sorted(glob.glob(os.path.join(work, "router", "out", f"{task}__{pool}__{v}__*.npz"))):
                 z = np.load(f)
                 folds = z["folds"]
-                runs[os.path.basename(f).split("__")[3]].append(torch.from_numpy(z["probs"]))
+                runs[os.path.basename(f)[:-4].split("__")[3]] = list(torch.from_numpy(z["probs"]))
             if folds is None:
                 folds = make_folds(gr, 5)
             n = len(qs)

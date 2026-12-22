@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 Cross-validated router training. Each process takes router jobs from `<work>/router/jobs/` until none is left, so
-several processes can share the two GPUs. A job is one router design, on one answer pool, with one seed, on all folds.
+several processes can share the two GPUs. A job is one router design on one answer pool: all folds and seeds train together.
 
 Every question is scored by a router that never saw it (nor any question on the same passage). The saved file holds
 these out-of-fold weights for all agents, so any voting rule can be applied afterwards without training again.
@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 import numpy as np
 import torch
 
-from agentrouter_train.fast_router import SPECS, AnswerTable, GraphBank, Router, make_folds, split_fold
+from agentrouter_train.fast_router import SPECS, AnswerTable, GraphBank, RouterGroup, make_folds, split_fold
 
 
 def subset_agents(graph, names):
@@ -82,20 +82,25 @@ class Worker:
         agents, qids, groups = info["agents"], info["qids"], info["groups"]
         bank = self.bank(job["task"], str(spec["graph"]), agents, qids)
         folds = make_folds(groups, job["folds"])
-        probs, log = np.zeros((len(qids), len(agents)), np.float32), []
-        for k in range(job["folds"]):
-            train, val, test = split_fold(folds, groups, k)
-            r = Router(spec, bank, table, agents, job["task"], seed=job["seed"] * 100 + k, epochs=job.get("epochs"))
-            log.append(r.fit(train, val))
-            probs[test] = r.predict(test).float().cpu().numpy()
+        parts = [split_fold(folds, groups, k) for k in range(job["folds"])]
+        where = [(s, k) for s in range(job["seeds"]) for k in range(job["folds"])]
+        group = RouterGroup(spec, bank, table, agents, job["task"], [(s * 100 + k, parts[k][0], parts[k][1]) for s, k in where],
+                            epochs=job.get("epochs"))
+        gap, ready = group.check(), time.time()
+        log = group.fit()
+        probs = np.zeros((job["seeds"], len(qids), len(agents)), np.float32)
+        for (s, k), p in zip(where, group.predict([parts[k][2] for _, k in where])):
+            probs[s, parts[k][2]] = p.float().cpu().numpy()
         out = os.path.join(self.work, "router", "out", job["name"])
         np.savez_compressed(out + ".tmp.npz", probs=probs, folds=folds)
         os.replace(out + ".tmp.npz", out + ".npz")
         sec = time.time() - t0
         with open(out + ".json", "w", encoding="utf-8") as f:
-            json.dump(dict(job, seconds=round(sec, 1), fits=log), f)
-        f1 = float(table.vote(torch.from_numpy(probs).to(self.device)).mean()) * 100
-        print(f"[router] {job['name']}: weighted vote F1 {f1:.1f}, best epochs {[x['best_epoch'] for x in log]}, {sec:.0f}s", flush=True)
+            json.dump(dict(job, seconds=round(sec, 1), prepare=round(ready - t0, 1), epoch_seconds=group.epoch_seconds,
+                           gap_to_released_scores=gap, fits=log), f)
+        f1 = [round(float(table.vote(torch.from_numpy(p).to(self.device)).mean()) * 100, 1) for p in probs]
+        print(f"[router] {job['name']}: weighted vote F1 per seed {f1}, best epochs {[x['best_epoch'] for x in log]}, {sec:.0f}s "
+              f"({ready - t0:.0f}s to prepare), scores differ from the released class by at most {gap:.1e}", flush=True)
 
 
 def main():

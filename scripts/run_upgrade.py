@@ -349,11 +349,10 @@ class Run:
             ready = task in self.built or task in self.no_graph
             if task in self.table_done or not ready or not self.answers_ready(task, ("direct", REASON)):
                 continue
-            jobs = make_tables(self.work, task, TASKS[task], seeds=1 if self.test else self.a.seeds, folds=2 if self.test else 5,
-                               epochs=2 if self.test else None)
+            jobs = make_tables(self.work, task, TASKS[task], seeds=self.a.seeds, folds=5, epochs=2 if self.test else None)
             jobs = [] if task in self.no_graph else jobs
             for i, j in enumerate(jobs):
-                write_json(j, os.path.join(self.work, "router", "jobs", f"{j['seed']}_{i:03d}_{j['name']}.json"))
+                write_json(j, os.path.join(self.work, "router", "jobs", f"{i:03d}_{j['name']}.json"))
             self.table_done.add(task)
             log(f"{task}: {len(jobs)} router trainings queued")
 
@@ -455,7 +454,7 @@ if __name__ == "__main__":
     p.add_argument("--seeds", type=int, default=3)
     p.add_argument("--gpus", type=int, default=2)
     p.add_argument("--trainers", type=int, default=2, help="Router training processes per GPU")
-    p.add_argument("--test_n", type=int, default=14, help="Questions of a TEST run, the longest passages come on top")
+    p.add_argument("--test_n", type=int, default=4, help="Questions of a TEST run, the longest passages come on top")
     a = p.parse_args()
     a.work = a.work or f"/kaggle/working/{a.run}"
     os.chdir(ROOT)
