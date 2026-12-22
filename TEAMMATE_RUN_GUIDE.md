@@ -25,8 +25,8 @@ Bản chạy trước cho thấy phần lớn điểm bị mất từ sớm hơn
 
 ## 3. Cách chạy một run
 
-1. **Lấy notebook:** mở repo GitHub `GiaHuy-2546/ExperimentOnAgentRouter`, nhánh `main`, tải file `.ipynb` của run (nút *Download raw file*).
-2. **Đưa lên Kaggle:** *Create → New Notebook*, rồi *File → Import Notebook* và chọn file vừa tải.
+1. **Mở notebook:** bấm link Kaggle mà chủ dự án gửi, rồi bấm *Copy & Edit*. Bản mới nhất chưa có output là đúng, vì nó mới được lưu chứ chưa chạy.
+2. **Nếu không có link:** tải file `.ipynb` từ repo GitHub `GiaHuy-2546/ExperimentOnAgentRouter`, nhánh `main`, rồi vào *Create → New Notebook → File → Import Notebook*.
 3. **Cấu hình ở cột bên phải (*Settings*):**
    - *Accelerator*: **GPU T4 x2**. Không chọn P100.
    - *Internet*: **On**. Nếu nút bị khóa, tài khoản cần xác minh số điện thoại trước.
@@ -80,8 +80,8 @@ Với mỗi run, gửi link notebook (nhớ *Share* cho chủ dự án) hoặc f
 
 Khi cả ba run đã đạt, mở `kaggle_crosslingual_analysis.ipynb`. Bước này không cần GPU và mất khoảng 5 phút.
 
-1. Import notebook như ở mục 3, *Accelerator* để **None**, *Internet* **On**.
-2. Gắn output của ba run: *Add Input → Notebooks → Your Work*, chọn từng notebook. Nếu run nằm ở tài khoản khác, giải nén ba file `.zip`, tạo một dataset **riêng tư** từ đó rồi gắn vào.
+1. Mở notebook như ở mục 3, *Accelerator* để **None**, *Internet* **On**.
+2. Gắn output của ba run: *Add Input → Notebooks → Your Work*, chọn từng notebook **đã chạy FULL**. Notebook gắn sẵn ba notebook gốc của chủ dự án; nếu bạn chạy trên bản sao thì gỡ chúng ra trước. Nếu run nằm ở tài khoản khác, giải nén ba file `.zip`, tạo một dataset **riêng tư** từ đó rồi gắn vào.
 3. *Save Version → Save & Run All (Commit)*.
 
 Kết quả nằm trong thư mục `final`: `final_report.md`, `final_results.json`, hình `effects.png`, và bốn file `errors_*.csv` để đọc lỗi bằng tay. Nếu đầu báo cáo có dòng **Thiếu** hoặc **Có output của bản TEST**, kiểm tra lại các input đã gắn.
