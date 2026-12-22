@@ -12,7 +12,6 @@ import json
 import os
 import sys
 import time
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -23,6 +22,7 @@ from agentrouter_train.batch_prompts import (
     KIND_CFG, LLMS, agent_id, direct_messages, finish_reply, parse_answer, parse_reasoning, reason_messages, to_chat,
 )
 from agentrouter_train.llm import OpenAILLM
+from agentrouter_train.routing_utils import parse_backbone_role
 from agentrouter_train.text_utils import normalize_space
 
 
@@ -100,11 +100,12 @@ class PromptBuilder:
         return self.tok(text, add_special_tokens=False)["input_ids"]
 
     def build(self, chunk):
-        """[(qid, setting, token ids, group, how often the context had to be shortened)]"""
+        """[(qid, setting, token ids, sharing group, how often the context had to be shortened)]"""
         kind, lang, task = chunk["kind"], chunk["lang"], chunk["task"]
         cfg = KIND_CFG[kind]
         room = self.max_model_len - int(cfg["max_tokens"][lang]) - 8
-        passages = Counter(self._task(task)[q]["group"] for q in {i[0] for i in chunk["items"]})
+        asked = {i[0] for i in chunk["items"]}
+        several = len({self._task(task)[q]["group"] for q in asked}) < 0.9 * len(asked)     # several questions per passage
         out = []
         for qid, setting in chunk["items"]:
             shrunk = 0
@@ -112,15 +113,14 @@ class PromptBuilder:
                 ids = self._ids(self._link_chat(chunk, qid, setting), str(cfg["prefix"]))
                 if len(ids) > room:
                     ids, shrunk = ids[:room], 1
-                group = qid                                  # 24 requests on one question
+                group = (qid, parse_backbone_role(setting)[0])      # 24 requests on one question, 6 per backbone
             else:
                 system, user = self._messages(chunk, qid, setting)
                 ids = self._ids(to_chat(self.hf, system, user), str(cfg["prefix"]))
                 while len(ids) > room and shrunk < 6:
                     user, shrunk = OpenAILLM._shrink_context_in_user(user, keep_ratio=0.85), shrunk + 1
                     ids = self._ids(to_chat(self.hf, system, user), str(cfg["prefix"]))
-                passage = self._task(task)[qid]["group"]
-                group = f"{setting}/{passage}" if passages[passage] > 1 else setting
+                group = (setting, self._task(task)[qid]["group"]) if several else (setting,)
             out.append((qid, setting, ids, group, shrunk))
         return out
 

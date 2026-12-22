@@ -58,7 +58,7 @@ TASKS = {
 # Seconds of one T4 per answer on a 3,500-character text, used to share the work and to show the time left. As soon as a
 # model has finished its first chunk, its own measured speed is used instead.
 GUESS = {"qwen2p5_3b": 0.40, "llama3p2_3b": 0.44, "phi3p5_mini": 0.65, "gemma2_2b": 0.46, "vylinh_3b": 0.40}
-KIND_FACTOR = {"direct": 1.0, "reason": 1.4, "links": 0.7, "qtype": 0.4}
+KIND_FACTOR = {"direct": 1.0, "reason": 1.4, "links": 0.4, "qtype": 0.3}
 BOOT = 90.0
 CHUNK_SECONDS = 240.0
 

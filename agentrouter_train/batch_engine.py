@@ -6,7 +6,8 @@ Almost all the time of this project's calls goes into reading 1,000-2,000 prompt
 tokens. vLLM only has its Triton attention on a T4, which reads about 1,300 tokens per second, and it cannot run
 Gemma 2 there at all. This engine does the same work with PyTorch's memory-efficient attention and three simple rules:
 
-  - text shared by several prompts (instructions, an article, the 24 link requests of one question) is read once
+  - text shared by several prompts (instructions, an article, the 24 link requests of one question) is read once, also
+    when groups are nested: requests on one question, and among them those with the same backbone description
   - prompts are read a few at a time, then all answers that fit in GPU memory are written together
   - finished sequences leave the batch
 """
@@ -159,31 +160,31 @@ class BatchEngine:
                 if b > a and (size > self.read_budget or self.max_scores and size * end > self.max_scores):
                     break
                 b, wide = b + 1, w
-            if wide:                                         # rows without shared text have nothing to read here
+            if wide:
                 ids, m = self._left_pad(texts[a:b])
                 mask[a:b, end - wide:end] = m
                 logits.append(self._forward(ids, mask[a:b, :end], _cache(store, slice(a, b), end - wide)))
             a = b
-        return torch.cat(logits)
+        return torch.cat(logits) if logits else None
 
     @torch.inference_mode()
-    def _run(self, prefixes: List[List[int]], owner: List[int], suffixes: List[List[int]], max_new: int, stops: Sequence[str], temperature: float):
-        n, wp = len(suffixes), max(map(len, prefixes))
-        width = wp + max(map(len, suffixes))
-        store = self._reserve(n, width + min(max_new, ROOM))
-        mask = torch.zeros((n, width), dtype=torch.long, device=self.device)
-        if wp:
-            shared = self._reserve(len(prefixes), wp)
-            shared_mask = torch.zeros((len(prefixes), wp), dtype=torch.long, device=self.device)
-            self._read(shared, shared_mask, prefixes, wp)
-            idx = torch.tensor(owner, device=self.device)
-            for own, once in zip(store, shared):
-                for x, y in zip(own, once):
-                    x[:, :, :wp] = y[idx]
-            mask[:, :wp] = shared_mask[idx]
-            del shared, own, once, x, y
-        logits = self._read(store, mask, suffixes, width)
-        cache = _cache(store, have=width)
+    def _run(self, levels, max_new: int, stops: Sequence[str], temperature: float):
+        """levels: (texts, row of each text's parent on the level above). The last level has one text per request."""
+        store, mask, end = None, None, 0
+        for depth, (texts, parent) in enumerate(levels):
+            width = end + max(map(len, texts))
+            new = self._reserve(len(texts), width + (min(max_new, ROOM) if depth == len(levels) - 1 else 0))
+            new_mask = torch.zeros((len(texts), width), dtype=torch.long, device=self.device)
+            if end:                                          # continue from what the group above has already read
+                idx = torch.tensor(parent, device=self.device)
+                new_mask[:, :end] = mask[idx]
+                for layer in range(len(new)):
+                    for side in range(2):
+                        new[layer][side][:, :, :end] = store[layer][side][idx]
+            store, mask, end = new, new_mask, width
+            del new
+            logits = self._read(store, mask, texts, end)
+        n, cache = len(levels[-1][0]), _cache(store, have=end)
         del store
 
         done: List[Optional[tuple]] = [None] * n
@@ -218,71 +219,104 @@ class BatchEngine:
         return [(d if d is not None else (self.tok.decode(m_, skip_special_tokens=True), None)) + (len(m_),) for d, m_ in zip(done, made)]
 
     # ------------------------------------------------------------------ all requests
-    def _fits(self, n_prefix, count, wide_p, wide_s, max_new):
-        return count <= 256 and n_prefix * wide_p + count * (wide_p + wide_s + min(max_new, ROOM)) <= self.keep_budget
+    @staticmethod
+    def _shared(prompts, groups):
+        """cut[i][d]: how many tokens prompt i shares with everything that has the same first d + 1 group keys."""
+        cut = [[] for _ in prompts]
+        for d in range(len(groups[0])):
+            members = defaultdict(list)
+            for i, g in enumerate(groups):
+                members[g[:d + 1]].append(i)
+            for ids in members.values():
+                shortest = min(len(prompts[i]) for i in ids)
+                # A request without company keeps its last part as short as the others', so that nobody is padded for it.
+                c = min(common_prefix([prompts[i] for i in ids]) if len(ids) > 1 else shortest - 64, shortest - 1)
+                for i in ids:
+                    cut[i].append(max(c, cut[i][-1] if cut[i] else 0))
+        return cut
 
-    def _batches(self, prompts: List[List[int]], groups: List[object], max_new: int):
-        """Requests of one group share a prefix. Groups of similar length are packed together while they fit."""
-        members = defaultdict(list)
+    def _batches(self, prompts, groups, cut, max_new: int):
+        """Lists of request numbers that are read and answered together, as many as fit in memory."""
+        depth, room = len(groups[0]), min(max_new, ROOM)
+        longest: Dict[tuple, int] = defaultdict(int)
         for i, g in enumerate(groups):
-            members[g].append(i)
-        units = []
-        for ids in members.values():
-            cut = common_prefix([prompts[i] for i in ids]) if len(ids) > 1 else 0
-            cut = min(cut, min(len(prompts[i]) for i in ids) - 1)       # at least one token must be left to read
-            ids.sort(key=lambda i: -len(prompts[i]))
-            units.append((cut, ids))
-        units.sort(key=lambda u: -len(prompts[u[1][0]]))
+            for d in range(depth):
+                longest[g[:d + 1]] = max(longest[g[:d + 1]], len(prompts[i]))
+        order = sorted(range(len(prompts)), key=lambda i: [(-longest[groups[i][:d + 1]], str(groups[i][d])) for d in range(depth)] + [(-len(prompts[i]), "")])
+        a = 0
+        while a < len(order):
+            wide, nodes, b = [0] * (depth + 1), [set() for _ in range(depth)], a
+            while b < len(order) and b - a < 256:
+                i = order[b]
+                ends = [0] + cut[i] + [len(prompts[i])]
+                w = [max(x, ends[d + 1] - ends[d]) for d, x in enumerate(wide)]
+                size = (b + 1 - a) * (sum(w) + room)
+                size += sum(len(nodes[d] | {groups[i][:d + 1]}) * sum(w[:d + 1]) for d in range(depth))
+                if b > a and size > self.keep_budget:
+                    break
+                wide = w
+                for d in range(depth):
+                    nodes[d].add(groups[i][:d + 1])
+                b += 1
+            if b < len(order):                               # stop where a group ends, unless that wastes too much room
+                for d in range(depth):
+                    k = b
+                    while k > a and groups[order[k]][:d + 1] == groups[order[k - 1]][:d + 1]:
+                        k -= 1
+                    if k - a >= 0.6 * (b - a):
+                        b = k
+                        break
+            yield order[a:b]
+            a = b
 
-        batch, wide_p, wide_s, count = [], 0, 0, 0
-        for cut, ids in units:
-            while ids:
-                p, w = max(wide_p, cut), max(wide_s, len(prompts[ids[0]]) - cut)
-                take = len(ids)
-                while take and not self._fits(len(batch) + 1, count + take, p, w, max_new):
-                    take = take // 2 if take > 8 else take - 1
-                whole = take == len(ids)
-                if batch and (take == 0 or not whole and take < 8):       # do not split a small group over two batches
-                    yield batch
-                    batch, wide_p, wide_s, count = [], 0, 0, 0
-                    continue
-                take = max(take, 1)
-                batch.append((cut, ids[:take]))
-                wide_p, wide_s, count, ids = p, w, count + take, ids[take:]
-        if batch:
-            yield batch
+    @staticmethod
+    def _levels(ids, prompts, groups, cut):
+        """What each group shares, level by level, then what every request has for itself. Also counts the tokens read."""
+        levels, above, start, read = [], [0] * len(ids), [0] * len(ids), [0] * len(ids)
+        for d in range(len(groups[ids[0]])):
+            row, texts, parent, rows = {}, [], [], []
+            for k, i in enumerate(ids):
+                key = groups[i][:d + 1]
+                if key not in row:
+                    row[key] = len(texts)
+                    texts.append(prompts[i][start[k]:cut[i][d]])
+                    parent.append(above[k])
+                    read[k] += len(texts[-1])
+                rows.append(row[key])
+            levels.append((texts, parent))
+            above, start = rows, [cut[i][d] for i in ids]
+        levels.append(([prompts[i][s:] for i, s in zip(ids, start)], above))
+        return levels, [r + len(t) for r, t in zip(read, levels[-1][0])]
 
-    def generate(self, prompts: List[List[int]], groups: Optional[List[object]] = None, max_new: int = 64,
+    def generate(self, prompts: List[List[int]], groups: Optional[List[tuple]] = None, max_new: int = 64,
                  stops: Optional[Sequence[str]] = None, temperature: float = 0.0) -> List[Reply]:
-        groups = groups if groups is not None else list(range(len(prompts)))
+        """
+        groups: one tuple per prompt, from the widest group to the narrowest, for example (question, backbone). Prompts
+        with the same first keys start with the same text, which is found here and read once.
+        """
+        if not prompts:
+            return []
+        groups = groups if groups is not None else [()] * len(prompts)
+        cut = self._shared(prompts, groups)
         replies: List[Optional[Reply]] = [None] * len(prompts)
-        todo = list(self._batches(prompts, groups, max_new))
+        todo = list(self._batches(prompts, groups, cut, max_new))
         while todo:
-            batch = todo.pop(0)
-            order = [i for _, ids in batch for i in ids]
-            owner = [g for g, (_, ids) in enumerate(batch) for _ in ids]
-            prefixes = [prompts[ids[0]][:cut] for cut, ids in batch]
-            suffixes = [prompts[i][batch[g][0]:] for g, i in zip(owner, order)]
+            ids = todo.pop(0)
+            levels, read = self._levels(ids, prompts, groups, cut)
             try:
-                out = self._run(prefixes, owner, suffixes, max_new, stops or [], temperature)
+                out = self._run(levels, max_new, stops or [], temperature)
             except torch.cuda.OutOfMemoryError:
-                torch.cuda.empty_cache()
-                if len(order) == 1:
+                if len(ids) == 1:
                     raise
-                half = len(batch) // 2
-                if half:
-                    todo[:0] = [batch[:half], batch[half:]]
-                else:
-                    cut, ids = batch[0]
-                    todo[:0] = [[(cut, ids[:len(ids) // 2])], [(cut, ids[len(ids) // 2:])]]
+                out = None
+            if out is None:                                  # outside the `except`, which would keep the failed tensors alive
+                torch.cuda.empty_cache()
+                todo[:0] = [ids[:len(ids) // 2], ids[len(ids) // 2:]]
                 self.read_budget, self.keep_budget = int(self.read_budget * 0.9), int(self.keep_budget * 0.9)
-                print(f"[engine] out of memory with {len(order)} prompts, split in two", flush=True)
+                print(f"[engine] out of memory with {len(ids)} prompts, split in two", flush=True)
                 continue
-            first = set()
-            for i, g, (text, stop, made) in zip(order, owner, out):
-                read = len(prompts[i]) - (batch[g][0] if g in first else 0)
-                first.add(g)
-                replies[i] = Reply(text, stop, made, len(prompts[i]), read)
+            for i, r, (text, stop, made) in zip(ids, read, out):
+                replies[i] = Reply(text, stop, made, len(prompts[i]), r)
         return replies
 
 
