@@ -1,5 +1,7 @@
 # Phase 2 Upgrade Plan — AgentRouter+ & Vietnamese QA Application
 
+> **Cập nhật 22/12/2026:** cách chia lượt chạy trong tài liệu này đã được thay bằng ba run mới, xem [TEAMMATE_RUN_GUIDE.md](TEAMMATE_RUN_GUIDE.md). Các ý nâng cấp router bên dưới vẫn được đo, và được so với việc sửa khâu đọc.
+
 Tài liệu tổng hợp kế hoạch nâng cấp **Pha 2** cho đề tài **LM01** (dựa trên *AgentRouter*, ACL 2026) sau khi hoàn tất Baseline Session 1 (`HotpotQA` & `NewsQA`) và phân tích sâu kết quả thực nghiệm tại [SESSION1_BASELINE_REPORT.md](results/SESSION1_BASELINE_REPORT.md) và [SESSION1_DEEP_DIAGNOSTICS.md](results/SESSION1_DEEP_DIAGNOSTICS.md).
 
 ---

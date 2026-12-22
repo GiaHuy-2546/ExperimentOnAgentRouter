@@ -1,92 +1,87 @@
 # Hướng dẫn chạy bản FULL trên Kaggle
 
-Tài liệu này dành cho người chưa biết gì về dự án. Bạn chỉ cần bấm chạy đúng thứ tự, kiểm tra kết quả và gửi lại file. Không cần sửa code, trừ **một dòng** ở lượt 3.
+Tài liệu này dành cho người chưa biết gì về dự án. Bạn chỉ cần mở notebook, bấm chạy, kiểm tra vài dấu hiệu rồi gửi lại file. Không phải sửa code.
 
-> **Trước khi bấm chạy:** hỏi lại chủ dự án "bản FULL đã chốt chưa?". Mỗi lượt tốn nhiều giờ GPU, nên đừng chạy khi thiết kế còn có thể đổi.
+> **Bốn lượt FULL của bản hướng dẫn cũ đã bỏ.** Chỉ chạy ba run dưới đây.
 
-## 1. Dự án làm gì
+## 1. Dự án đang trả lời câu hỏi gì
 
-Có 24 "agent" (4 mô hình ngôn ngữ nhỏ × 6 cách đặt câu hỏi) cùng trả lời một câu hỏi. Một "router" học cách chọn agent nào đáng tin cho từng câu. Các notebook này đo xem router bản nâng cấp có tốt hơn bản gốc không, trên cả tiếng Anh và tiếng Việt.
+Nhiều "agent" (mô hình ngôn ngữ nhỏ, mỗi con một cách trả lời) cùng trả lời một câu hỏi. Một "router" học cách chọn câu trả lời nào đáng tin.
 
-## 2. Bốn lượt chạy
+Bản chạy trước cho thấy phần lớn điểm bị mất từ sớm hơn: bài đọc dài bị cắt bớt trước khi đưa cho agent, nên agent không thấy bằng chứng. Ba run này đo xem sửa khâu đọc hay nâng cấp router giúp nhiều hơn, trên cả tiếng Anh và tiếng Việt.
 
-| Lượt | Notebook | Chỉnh gì | Tài khoản | Cần thêm input | Thời gian ước tính |
-| :-- | :-- | :-- | :-- | :-- | :-- |
-| 1 | `kaggle_upgrade_en.ipynb` | Không | **A** | Dataset Session 1 | 5,5–8 giờ |
-| 2 | `kaggle_vietnamese.ipynb` | Giữ `FULL_TASK = "vimqa"` | B (hoặc A) | Không | 8–9 giờ |
-| 3 | `kaggle_vietnamese.ipynb` | Đổi thành `FULL_TASK = "viquad"` | B (hoặc A) | Không | 4–5 giờ |
-| 4 | `kaggle_crosslingual_analysis.ipynb` | Không | **A** | Dataset Session 1 + output của lượt 1, 2, 3 | 1–3 giờ |
+## 2. Ba run
 
-- Lượt 1, 2, 3 độc lập, chạy song song được. **Lượt 4 chỉ chạy khi cả ba lượt kia đã xong và đạt.**
-- **Tài khoản A** là tài khoản đã được cấp quyền xem dataset `lmcu000/agentrouter-baseline-s1-outputs`. Dataset này đang để riêng tư, tài khoản khác sẽ không tìm thấy. Nếu chưa có quyền, hỏi chủ dự án.
-- Tiếng Việt phải tách hai lượt vì chạy gộp có thể vượt giới hạn 12 giờ mỗi phiên của Kaggle.
-- Thời gian là ước tính từ bản chạy thử và số đo của Session 1, không phải số đo thật của bản FULL.
-- Kaggle giới hạn số giờ GPU mỗi tuần. Xem số giờ còn lại trong phần cài đặt tài khoản, và chỉ bấm chạy khi còn đủ cho cả lượt.
+| Run | Notebook | Dữ liệu | Thời gian ước tính |
+| :-- | :-- | :-- | :-- |
+| 1 | `kaggle_upgrade_en.ipynb` | HotpotQA (tiếng Anh, 10 đoạn văn mỗi câu) | 4 đến 5 giờ |
+| 2 | `kaggle_vietnamese.ipynb` | ViMQA (tiếng Việt, 10 đoạn văn mỗi câu) | 2,5 đến 3,5 giờ |
+| 3 | `kaggle_single_passage.ipynb` | NewsQA và ViQuAD (mỗi câu một bài đọc) | 2,5 đến 3,5 giờ |
 
-## 3. Cách chạy một lượt
+- Ba run độc lập, **chạy song song được**. Một tài khoản Kaggle chạy được tối đa hai run cùng lúc, nên run thứ ba dùng tài khoản khác hoặc đợi.
+- **Không cần gắn dataset nào**, tài khoản nào cũng chạy được.
+- Cả ba cộng lại khoảng 9 đến 12 giờ GPU. Kaggle cho mỗi tài khoản khoảng 30 giờ mỗi tuần, xem số giờ còn lại trước khi bấm.
+- Thời gian là ước tính từ tốc độ đo được ở bản chạy thử, không phải số đo của bản FULL. Nếu một run vượt quá gấp rưỡi con số này, báo chủ dự án, nhưng cứ để nó chạy: chương trình tự dừng trước giới hạn 12 giờ của Kaggle.
 
-1. **Lấy notebook:** mở repo GitHub `GiaHuy-2546/ExperimentOnAgentRouter`, nhánh `main`, tải file `.ipynb` cần chạy (nút *Download raw file*).
-2. **Ghi lại commit:** trên trang GitHub của repo, chép mã commit mới nhất của `main` (dãy 7 ký tự). Notebook tự tải code mới nhất từ `main` khi chạy, nên cần mã này để biết kết quả thuộc phiên bản nào. **Không ai được push lên `main` cho tới khi cả bốn lượt đã xong**, nếu không các lượt sẽ dùng code khác nhau.
-3. **Tạo notebook trên Kaggle:** *Create → New Notebook*, rồi *File → Import Notebook* và chọn file vừa tải. Với lượt 2 và 3, tạo **hai notebook riêng**, đặt tên khác nhau (ví dụ `agentrouter-vn-vimqa` và `agentrouter-vn-viquad`).
-4. **Cấu hình ở cột bên phải (*Settings*):**
-   - *Accelerator*: **GPU T4 x2**. Không chọn P100 hay T4 đơn.
+## 3. Cách chạy một run
+
+1. **Lấy notebook:** mở repo GitHub `GiaHuy-2546/ExperimentOnAgentRouter`, nhánh `main`, tải file `.ipynb` của run (nút *Download raw file*).
+2. **Đưa lên Kaggle:** *Create → New Notebook*, rồi *File → Import Notebook* và chọn file vừa tải.
+3. **Cấu hình ở cột bên phải (*Settings*):**
+   - *Accelerator*: **GPU T4 x2**. Không chọn P100.
    - *Internet*: **On**. Nếu nút bị khóa, tài khoản cần xác minh số điện thoại trước.
-5. **Gắn input** (chỉ lượt 1 và 4), xem mục 4.
-6. **Lượt 3:** ở ô "Cấu hình chế độ chạy", đổi `FULL_TASK = "vimqa"` thành `FULL_TASK = "viquad"`. Kiểm tra `RUN_MODE = "FULL"` vẫn giữ nguyên ở mọi lượt.
-7. **Chạy:** bấm *Save Version → Save & Run All (Commit)*. Sau đó có thể tắt máy. Đừng chỉ bấm *Run All* trong trình soạn thảo, vì phiên đó bị ngắt khi bạn rời đi và output không được lưu lại.
+4. **Kiểm tra ô code đầu tiên** có `MODE = "FULL"`. Ngoài ra không cần đổi gì.
+5. **Chạy:** bấm *Save Version → Save & Run All (Commit)*. Sau đó có thể tắt máy. Đừng chỉ bấm *Run All* trong trình soạn thảo, vì phiên đó bị ngắt khi bạn rời đi và kết quả không được lưu.
 
-## 4. Gắn input
+Cả ba notebook dùng chung một phiên bản code cố định (dòng `CODE = ...` ở ô thứ hai), nên push thêm lên `main` không ảnh hưởng gì. Đừng sửa dòng này. Dòng `code: ...` trong log cho biết run đã dùng phiên bản nào.
 
-**Dataset Session 1 (lượt 1 và 4):** *Add Input → Datasets*, tìm `agentrouter-baseline-s1-outputs`, bấm dấu **+**.
+## 4. Theo dõi khi đang chạy
 
-**Output của lượt 1, 2, 3 (lượt 4):** kernel gốc của dự án không chứa kết quả FULL của bạn, nên phải gắn output từ chính các notebook bạn đã chạy.
+Năm phút một lần, log in một dòng như sau:
 
-- *Nếu notebook nằm trong tài khoản A:* *Add Input → Notebooks → Your Work*, chọn từng notebook, bấm **+**.
-- *Nếu lượt 2 và 3 chạy ở tài khoản B:* chọn một trong hai cách.
-  - B mở notebook, bấm *Share*, thêm tài khoản A làm collaborator. Sau đó A tìm notebook đó trong *Add Input → Notebooks*.
-  - Hoặc B tải toàn bộ file ở tab *Output*, rồi A tạo một dataset **riêng tư** từ các file đó và gắn vào. Để output lượt 2 và lượt 3 thành hai dataset riêng.
+```
+[ 125.0m] GPU busy 95% / 93% | LLM chunks 61 done, 48 waiting (about 70 min for two GPUs) | routers 0 done
+```
 
-Trước khi chạy lượt 4, cột *Input* phải có đủ **4 mục**: dataset Session 1, output EN, output vimqa, output viquad. Tên và thư mục không quan trọng, notebook tự tìm theo tên file. Đừng đổi tên file bên trong, và đừng gắn thêm output của bản TEST.
+- `GPU busy` là mức bận của hai GPU. Thấp trong vài phút đầu và lúc gần xong là bình thường.
+- `about 70 min` là thời gian còn lại của phần gọi LLM. Sau đó còn khoảng 15 đến 20 phút dựng đồ thị, huấn luyện router và viết báo cáo.
+
+Nếu một mô hình chết giữa chừng, chương trình tự chạy lại nó. Nếu chạy quá lâu, chương trình tự dừng phần gọi LLM ở giờ thứ 9 để kịp viết báo cáo.
 
 ## 5. Biết là chạy thành công
 
-Notebook phải ở trạng thái hoàn tất, và đạt **tất cả** các dấu hiệu dưới đây. Trạng thái xanh chưa đủ, vì vài lỗi chỉ in cảnh báo rồi chạy tiếp.
+Mở tab *Output*, trong thư mục của run (`hotpotqa`, `vimqa` hoặc `single`) phải có:
 
-| Lượt | Trong log phải thấy | File phải có ở tab *Output* |
-| :-- | :-- | :-- |
-| 1 | `RUN_MODE=FULL` và `[DONE] Total elapsed` | `upen_summary.md`, `upen_summary.json`, `upen_error_analysis_hotpotqa.md`, `upen_error_analysis_newsqa.md`, `upen_runs.zip`, `upen_zerollm_data.zip` |
-| 2 | Các dấu hiệu tiếng Việt bên dưới, với `TASKS=['vimqa']` | `vn_ablation_summary_vimqa.md`, `vn_all_results_vimqa.json`, `vn_summary_vimqa.md`, `vn_error_analysis_vimqa.md`, `vimqa_agent_answers_cache.jsonl`, `vn_runs_vimqa.zip`, `vn_data_vimqa.zip` |
-| 3 | Như lượt 2, với `TASKS=['viquad']` | Như lượt 2, thay `vimqa` bằng `viquad` |
-| 4 | `[OK] Located all 4 caches` và `[DONE] Cross-lingual analysis completed` | `crosslingual_bilingual_summary.md`, `crosslingual_bilingual_summary.json`, `pareto_4benchmarks.png`, `pareto_4benchmarks.pdf` |
+| File | Nội dung |
+| :-- | :-- |
+| `report.md` | Báo cáo đọc được ngay. Dòng đầu phải ghi **(FULL)** |
+| `results.json` | Toàn bộ số liệu |
+| `answers/` | Câu trả lời của từng agent |
+| `router/out/` | Điểm router cho từng câu hỏi |
 
-Dấu hiệu tiếng Việt (lượt 2 và 3), dùng Ctrl+F trong log:
-
-- Có `Loaded Stanza Vietnamese dependency parser`, và **không** có `Stanza unavailable`.
-- Có `[Verify] Gemma 2 OOM count = 0`.
-- Các dòng `[Cache ...]` cho cả 4 mô hình đều từ **95% valid** trở lên.
-- Có `[DONE] Vietnamese Session finished`.
-
-Nếu tên file có chữ `test` (như `vn_test_...`) thì bạn đã chạy nhầm chế độ TEST, kết quả không dùng được.
+Ngoài ra, dòng cuối của log là `total ... min` và **không** kèm chữ `stopped early`. Trong báo cáo, bảng "Khâu đọc" không được có cột LLM nào bị trống (ở run 2, Phi và Arcee-VyLinh để trống vài ô là đúng thiết kế).
 
 ## 6. Khi gặp lỗi
 
 | Hiện tượng | Cách xử lý |
 | :-- | :-- |
-| `Could not find Session 1 cache` | Chưa gắn dataset Session 1, hoặc tài khoản chưa có quyền. Gắn lại rồi chạy lại. |
-| `Missing required artifact` (lượt 4) | Thiếu output của một lượt. Dòng lỗi có tên bộ dữ liệu bị thiếu. Kiểm tra đủ 4 input. |
-| `N_GPUS=1` hoặc `N_GPUS=0` ở dòng `[Config]` | Dừng ngay, chọn lại **GPU T4 x2** rồi chạy lại. |
-| Lỗi kết nối khi clone, cài thư viện hoặc tải mô hình | Kiểm tra *Internet* đang On rồi chạy lại. |
-| Có `Stanza unavailable` | Kết quả tiếng Việt không dùng được. Dừng và báo chủ dự án. |
-| Gemma OOM khác 0, hoặc có mô hình dưới 95% valid | Giữ nguyên output, báo chủ dự án trước khi dùng kết quả. |
-| Phiên bị cắt ở 12 giờ | Không có output để cứu. Báo chủ dự án, đừng chạy lại ngay. |
-| Lỗi khác | Đừng tự sửa code. Gửi log cho chủ dự án. |
+| `Hãy chọn GPU T4 x2` | Chọn lại *Accelerator* rồi chạy lại. |
+| Lỗi khi clone hoặc cài thư viện | Kiểm tra *Internet* đang On rồi chạy lại. |
+| `FAILED (exit code ...)` nhưng run vẫn chạy tiếp | Để yên. Chương trình tự thử lại, kết quả cuối vẫn dùng được nếu mục 5 đạt. |
+| Kết thúc với `stopped early`, hoặc không có `report.md` | Đừng sửa code. Gửi log và toàn bộ output cho chủ dự án. |
 
-Notebook không chạy tiếp từ giữa chừng: chạy lại nghĩa là làm lại từ đầu lượt đó.
+Chạy lại nghĩa là làm lại từ đầu run đó.
 
 ## 7. Gửi lại gì
 
-Với mỗi lượt, gửi:
+Với mỗi run, gửi link notebook (nhớ *Share* cho chủ dự án) hoặc file `<run>_FULL.zip` ở tab *Output*. Nếu run bị lỗi, gửi thêm log (*Logs → Download*).
 
-1. Mã commit đã ghi ở bước 2.
-2. Link notebook hoặc toàn bộ file ở tab *Output*. Giữ nguyên tên file.
-3. File log (*Logs → Download*), kể cả khi lượt đó bị lỗi.
+## 8. Bước cuối: tổng hợp
+
+Khi cả ba run đã đạt, mở `kaggle_crosslingual_analysis.ipynb`. Bước này không cần GPU và mất khoảng 5 phút.
+
+1. Import notebook như ở mục 3, *Accelerator* để **None**, *Internet* **On**.
+2. Gắn output của ba run: *Add Input → Notebooks → Your Work*, chọn từng notebook. Nếu run nằm ở tài khoản khác, giải nén ba file `.zip`, tạo một dataset **riêng tư** từ đó rồi gắn vào.
+3. *Save Version → Save & Run All (Commit)*.
+
+Kết quả nằm trong thư mục `final`: `final_report.md`, `final_results.json`, hình `effects.png`, và bốn file `errors_*.csv` để đọc lỗi bằng tay. Nếu đầu báo cáo có dòng **Thiếu** hoặc **Có output của bản TEST**, kiểm tra lại các input đã gắn.
