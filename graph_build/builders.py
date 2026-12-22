@@ -340,6 +340,11 @@ def build_graph_qa(
 
     rel_num = sum(int(e.get("mentions", 1)) for e in entities if e.get("type") == "REL")
     entity_num = sum(1 for e in entities if e.get("type") != "REL")
+    # Defensive safeguard: guarantee at least 1 real entity node so PyG HGTConv never sees [0, D]
+    if entity_num == 0:
+        fallback_ent = normalize_space(question[:80]) or "CONTEXT_ENTITY"
+        entities.append({"id": fallback_ent, "type": "ENT", "mentions": 1, "is_positive": 0})
+        entity_num = 1
     real_entities = [e for e in entities if e.get("type") != "REL"]
     real_entity_names = {e["id"] for e in real_entities}
 
