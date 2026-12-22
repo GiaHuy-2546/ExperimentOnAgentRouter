@@ -84,6 +84,20 @@ def _read_jsonl(path: str) -> List[Dict[str, Any]]:
 # =====================================================================
 # MODE 1: Val-Guided Cost-Utility Pool Pruning
 # =====================================================================
+def _extract_agent_names(g: Any) -> List[str]:
+    """Extract ordered agent IDs from a PyG HeteroData graph (matches AgentTrainer._agent_list)."""
+    names = getattr(g, "agent_names", None)
+    if names:
+        return [str(x) for x in names]
+    try:
+        node_names = getattr(g["agent"], "names", None)
+        if node_names:
+            return [str(x) for x in node_names]
+    except Exception:
+        pass
+    return []
+
+
 def run_prune(args) -> None:
     import torch
 
@@ -107,9 +121,9 @@ def run_prune(args) -> None:
         raise RuntimeError(f"No validation graphs loaded from {args.val_pt_path}")
 
     cache = _load_cache(args.cache_path)
-    agent_names: List[str] = list(getattr(graphs[0]["agent"], "names", []))
+    agent_names: List[str] = _extract_agent_names(graphs[0])
     if not agent_names:
-        raise RuntimeError("First validation graph has no agent.names attribute.")
+        raise RuntimeError("First validation graph has no agent_names / agent.names attribute.")
 
     val_per_q_f1: List[Dict[str, float]] = []
     for g in graphs:
@@ -118,7 +132,7 @@ def run_prune(args) -> None:
         if not isinstance(q_text, str) or not isinstance(gold, str):
             continue
         q_md5 = _qid_md5(q_text)
-        g_agents = list(getattr(g["agent"], "names", agent_names))
+        g_agents = _extract_agent_names(g) or agent_names
         row: Dict[str, float] = {}
         for ag in g_agents:
             ans = cache.get(f"{q_md5}::{ag}", "")
@@ -330,18 +344,19 @@ def _load_s1_baseline(baseline_dir: str, task: str) -> Optional[Dict[str, Any]]:
     raw_bb = parse_backbone_costs("")
     all_qa_sec = sum(6.0 * agent_call_latency_sec(f"BACKBONE::{bb}::AGENT::raw", raw_bb) for bb in raw_bb)
     tb = d.get("test_baselines", {})
-    r_k24 = d.get("router", {}).get("K=24", {})
+    r_k24 = d.get("agentrouter_test_topk", {}).get("24") or d.get("router", {}).get("K=24") or {}
     if not r_k24:
         return None
-    f1_val = float(r_k24.get("F1_mean", r_k24.get("F1", 0.0)))
-    em_val = float(r_k24.get("EM_mean", r_k24.get("EM", 0.0)))
-    if f1_val <= 1.0:
-        f1_val *= 100.0
-    if em_val <= 1.0:
-        em_val *= 100.0
+    raw_f1 = float(r_k24.get("F1_mean", r_k24.get("F1", 0.0)))
+    raw_std = float(r_k24.get("F1_std", 0.0))
+    raw_em = float(r_k24.get("EM_mean", r_k24.get("EM", 0.0)))
+    scale = 100.0 if raw_f1 <= 1.0 else 1.0
+    f1_val = raw_f1 * scale
+    f1_std = raw_std * scale
+    em_val = raw_em * scale
     return {
         "F1_mean": round(f1_val, 2),
-        "F1_std": round(float(r_k24.get("F1_std", 0.0)) * (100.0 if float(r_k24.get("F1_std", 0.0)) <= 1.0 else 1.0), 2),
+        "F1_std": round(f1_std, 2),
         "EM_mean": round(em_val, 2),
         "total_calls": 48.0,
         "latency_sec": round(kg_sec + all_qa_sec, 2),

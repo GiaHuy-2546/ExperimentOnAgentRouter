@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 """Pure-Python unit tests for resource-efficiency utilities (no torch/numpy required)."""
 import importlib.util
+import json
 import os
 import sys
+import tempfile
 import types
 import unittest
 
@@ -10,8 +12,8 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
 
 
-def _load_routing_utils_standalone():
-    """Load text_utils + routing_utils without triggering __init__.py (avoids torch/regex on pure Python)."""
+def _load_modules_standalone():
+    """Load text_utils, routing_utils, and resource_analysis without triggering __init__.py."""
     pkg_name = "agentrouter_train"
     if pkg_name not in sys.modules:
         pkg = types.ModuleType(pkg_name)
@@ -25,10 +27,15 @@ def _load_routing_utils_standalone():
             module = importlib.util.module_from_spec(spec)
             sys.modules[full] = module
             spec.loader.exec_module(module)
-    return sys.modules[f"{pkg_name}.routing_utils"]
+    ra_path = os.path.join(ROOT, "scripts", "resource_analysis.py")
+    ra_spec = importlib.util.spec_from_file_location("resource_analysis", ra_path)
+    ra_mod = importlib.util.module_from_spec(ra_spec)
+    sys.modules["resource_analysis"] = ra_mod
+    ra_spec.loader.exec_module(ra_mod)
+    return sys.modules[f"{pkg_name}.routing_utils"], ra_mod
 
 
-_ru = _load_routing_utils_standalone()
+_ru, _ra = _load_modules_standalone()
 agent_call_latency_sec = _ru.agent_call_latency_sec
 build_active_agent_mask = _ru.build_active_agent_mask
 estimate_query_tokens = _ru.estimate_query_tokens
@@ -169,6 +176,115 @@ class TestResourceEfficiencyUtils(unittest.TestCase):
             ),
             0.15,
         )
+
+    def test_extract_agent_names_matches_real_pyg_schema(self):
+        class _MockGraph:
+            def __init__(self, names):
+                self.agent_names = names
+
+            def __getitem__(self, key):
+                return types.SimpleNamespace()
+
+        g_top = _MockGraph(AGENTS[:4])
+        self.assertEqual(_ra._extract_agent_names(g_top), AGENTS[:4])
+
+        class _FallbackGraph:
+            def __getitem__(self, key):
+                return types.SimpleNamespace(names=AGENTS[4:8])
+
+        self.assertEqual(_ra._extract_agent_names(_FallbackGraph()), AGENTS[4:8])
+
+    def test_load_s1_baseline_real_files(self):
+        bdir = os.path.join(ROOT, "results", "baseline_s1")
+        hp = _ra._load_s1_baseline(bdir, "hotpotqa")
+        self.assertIsNotNone(hp)
+        self.assertEqual(hp["F1_mean"], 51.58)
+        self.assertEqual(hp["F1_std"], 0.65)
+        self.assertEqual(hp["EM_mean"], 39.0)
+        self.assertEqual(hp["total_calls"], 48.0)
+
+        nq = _ra._load_s1_baseline(bdir, "newsqa")
+        self.assertIsNotNone(nq)
+        self.assertEqual(nq["F1_mean"], 65.28)
+        self.assertEqual(nq["F1_std"], 0.24)
+        self.assertEqual(nq["EM_mean"], 51.47)
+        self.assertEqual(nq["total_calls"], 48.0)
+
+    def test_run_report_end_to_end(self):
+        bdir = os.path.join(ROOT, "results", "baseline_s1")
+        with tempfile.TemporaryDirectory() as tmp:
+            runs_root = os.path.join(tmp, "runs")
+            out_dir = os.path.join(tmp, "report")
+            for exp, calls, lat, f1, pool_sz, vram in [
+                ("R0_kg_llm24", 48.0, 13.0, 0.54, 24, 27.3),
+                ("R1_mbr_f1", 24.0, 8.5, 0.55, 24, 27.3),
+                ("R2a_pool18_no_gemma", 18.0, 3.2, 0.545, 18, 21.3),
+                ("R3_cost_lam0p08_beta0p0", 24.0, 8.5, 0.55, 24, 27.3),
+            ]:
+                for seed in ("seed_42", "seed_43"):
+                    sdir = os.path.join(runs_root, "hotpotqa", exp, seed)
+                    os.makedirs(sdir, exist_ok=True)
+                    with open(os.path.join(sdir, "eval_only_topk1_24_results.jsonl"), "w", encoding="utf-8") as f:
+                        f.write(json.dumps({
+                            "split": "test", "topk": 24, "EM": 0.40, "F1": f1,
+                            "avg_k": pool_sz, "avg_latency_frac": 1.0, "avg_latency_sec": lat,
+                            "avg_est_tokens": 18000.0, "avg_total_llm_calls": calls,
+                            "active_pool_size": pool_sz, "pool_vram_gb": vram,
+                        }) + "\n")
+                    with open(os.path.join(sdir, "eval_only_adaptive_pareto.jsonl"), "w", encoding="utf-8") as f:
+                        f.write(json.dumps({
+                            "split": "test", "top_p": 0.5, "EM": 0.40, "F1": f1 + 0.01,
+                            "avg_k": 4.0, "avg_unique_bb": 3.0, "avg_latency_frac": 0.15,
+                            "avg_latency_sec": 0.85, "avg_est_tokens": 3000.0,
+                            "avg_total_llm_calls": 4.0 if exp != "R0_kg_llm24" else 28.0,
+                            "active_pool_size": pool_sz, "pool_vram_gb": vram,
+                        }) + "\n")
+                    with open(os.path.join(sdir, "eval_only_resource_strategies.jsonl"), "w", encoding="utf-8") as f:
+                        f.write(json.dumps({
+                            "split": "test", "strategy": "entropy_gated",
+                            "k_min": 1, "k_max": 6, "entropy_gamma": 1.0, "cost_beta": 0.0,
+                            "EM": 0.40, "F1": f1 + 0.005, "avg_k": 3.5, "avg_unique_bb": 2.5,
+                            "avg_latency_frac": 0.12, "avg_latency_sec": 0.72,
+                            "avg_est_tokens": 2600.0, "avg_total_llm_calls": 3.5,
+                            "active_pool_size": pool_sz, "pool_vram_gb": vram,
+                        }) + "\n")
+                        f.write(json.dumps({
+                            "split": "test", "strategy": "early_exit_cascade",
+                            "k_init": 2, "k_max": 8, "agree_thresh": 0.85, "cost_beta": 0.8,
+                            "EM": 0.42, "F1": f1 + 0.02, "avg_k": 2.6, "early_exit_rate": 0.75,
+                            "avg_unique_bb": 2.0, "avg_latency_frac": 0.08, "avg_latency_sec": 0.45,
+                            "avg_est_tokens": 1950.0, "avg_total_llm_calls": 2.6,
+                            "active_pool_size": pool_sz, "pool_vram_gb": vram,
+                        }) + "\n")
+                    with open(os.path.join(sdir, "eval_only_cascade_predictions.jsonl"), "w", encoding="utf-8") as f:
+                        f.write(json.dumps({
+                            "qid_md5": "abc", "question": "Who directed Pulp Fiction?",
+                            "gold": "Quentin Tarantino", "final_pred": "Quentin Tarantino",
+                            "EM": 1, "F1": 1.0, "k_used": 2, "exited_early": True,
+                            "agree_ratio": 1.0, "latency_sec": 0.25, "est_tokens": 1400,
+                            "selected_agents": [AGENTS[0], AGENTS[6]],
+                            "selected_answers": {AGENTS[0]: "Quentin Tarantino", AGENTS[6]: "Quentin Tarantino"},
+                        }) + "\n")
+
+            args = types.SimpleNamespace(
+                runs_root=runs_root, tasks="hotpotqa", baseline_dir=bdir, out_dir=out_dir,
+            )
+            _ra.run_report(args)
+
+            for fn in (
+                "resource_efficiency_summary.md",
+                "resource_efficiency_summary.json",
+                "table_resource_acl.tex",
+                "resource_case_studies.md",
+            ):
+                p = os.path.join(out_dir, fn)
+                self.assertTrue(os.path.exists(p), f"Missing {fn}")
+                self.assertGreater(os.path.getsize(p), 0, f"Empty {fn}")
+
+            md = open(os.path.join(out_dir, "resource_efficiency_summary.md"), encoding="utf-8").read()
+            self.assertIn("Baseline S1", md)
+            self.assertIn("Early-Exit Cascade", md)
+            self.assertIn("51.58±0.65", md)
 
 
 if __name__ == "__main__":
