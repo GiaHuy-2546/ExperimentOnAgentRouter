@@ -42,6 +42,19 @@ def _apply_absolute_slice(ds, start: Optional[int], end: Optional[int]):
                 return ds
         return ds.select(range(s, e))
 
+def _evidence_sentences(ex) -> List[str]:
+        """Gold supporting sentences. Only used to measure how much evidence a reading mode keeps, never shown to a model."""
+        sf, ctx = ex.get("supporting_facts") or {}, ex.get("context") or {}
+        by_title = {}
+        for title, sents in zip(ctx.get("title", []), ctx.get("sentences", [])):
+                by_title.setdefault(title, sents if isinstance(sents, list) else [str(sents)])
+        out = []
+        for title, k in zip(sf.get("title", []), sf.get("sent_id", [])):
+                sents = by_title.get(title)
+                if sents is not None and int(k) < len(sents):
+                        out.append(str(sents[int(k)]).strip())
+        return out
+
 def load_data_samples(task: str = "newsqa",
                                             split: str = "validation",
                                             max_samples: int = 500,
@@ -134,6 +147,8 @@ def load_data_samples(task: str = "newsqa",
                                 "answer":   _trim(ex.get("answer","")),
                                 "orig_idx": int(ex["orig_idx"]),
                                 "row_idx":  i,
+                                "qtype":    str(ex.get("type") or ""),
+                                "evidence": _evidence_sentences(ex),
                         })
                 return out
 
@@ -222,6 +237,7 @@ def load_data_samples(task: str = "newsqa",
                                 "answer": _trim(ex.get("answer", "")),
                                 "orig_idx": int(ex["orig_idx"]),
                                 "row_idx": i,
+                                "evidence": _evidence_sentences(ex),
                         })
                 return out
 

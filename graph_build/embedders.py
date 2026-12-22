@@ -46,6 +46,7 @@ class HFBertEmbedder:
         self.max_length = max_length
         self.batch_size = batch_size
         self.use_cache = bool(use_cache)
+        self.cache_limit = 100000
         self._cache: Dict[str, np.ndarray] = {}
         self._lock = threading.Lock()
 
@@ -86,11 +87,13 @@ class HFBertEmbedder:
 
             if missing_texts:
                 vecs = self._encode_uncached(missing_texts, normalize_embeddings=normalize_embeddings)
+                if len(self._cache) + len(missing_texts) > self.cache_limit:
+                    # Start over with what this call needs. Clearing afterwards would drop texts used a few lines below.
+                    keep = {f"{int(normalize_embeddings)}::{ft}" for ft in formatted}
+                    self._cache = {k: v for k, v in self._cache.items() if k in keep}
                 for ft, v in zip(missing_texts, vecs):
                     ck = f"{int(normalize_embeddings)}::{ft}"
                     self._cache[ck] = v
-                if len(self._cache) > 100000:
-                    self._cache.clear()
 
             return np.stack(
                 [self._cache[f"{int(normalize_embeddings)}::{ft}"] for ft in formatted],

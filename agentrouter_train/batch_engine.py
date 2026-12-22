@@ -1,0 +1,299 @@
+# -*- coding: utf-8 -*-
+"""
+Offline batch generation for small LLMs on a T4, in plain PyTorch.
+
+Almost all the time of this project's calls goes into reading 1,000-2,000 prompt tokens, not into writing the 5-10 answer
+tokens. vLLM only has its Triton attention on a T4, which reads about 1,300 tokens per second, and it cannot run
+Gemma 2 there at all. This engine does the same work with PyTorch's memory-efficient attention and three simple rules:
+
+  - text shared by several prompts (instructions, an article, the 24 link requests of one question) is read once
+  - prompts are read a few at a time, then all answers that fit in GPU memory are written together
+  - finished sequences leave the batch
+"""
+import contextlib
+import time
+from collections import defaultdict
+from typing import Dict, List, Optional, Sequence
+
+import torch
+
+
+class Reply:
+    __slots__ = ("text", "stop", "new_tokens", "prompt_tokens", "read_tokens")
+
+    def __init__(self, text, stop, new_tokens, prompt_tokens, read_tokens):
+        self.text, self.stop = text, stop                    # stop: the stop string, "eos", or None when the limit was reached
+        self.new_tokens, self.prompt_tokens, self.read_tokens = new_tokens, prompt_tokens, read_tokens
+
+
+def common_prefix(seqs: Sequence[Sequence[int]]) -> int:
+    first, last = min(seqs), max(seqs)                       # the common prefix of all is the common prefix of these two
+    n = min(len(first), len(last))
+    for i in range(n):
+        if first[i] != last[i]:
+            return i
+    return n
+
+
+ROOM = 96                                                    # answer tokens reserved per sequence
+
+
+def _cache(store, rows=slice(None), have=0):
+    """
+    A Transformers cache that writes into memory reserved beforehand: `store` holds one (keys, values) pair per layer, of
+    shape [rows, heads, tokens, dim]. The first `have` token positions count as filled. Several caches can cover
+    different rows of one store, and adding a token never copies the earlier ones.
+    """
+    from transformers.cache_utils import Cache, DynamicLayer
+
+    class Reserved(DynamicLayer):
+        def __init__(self, keys, values):
+            super().__init__()
+            self._k, self._v = keys, values
+            self.device, self.dtype, self.is_initialized = keys.device, keys.dtype, True
+            self._show(have)
+
+        def _show(self, n):
+            self._n, self.keys, self.values = n, self._k[:, :, :n], self._v[:, :, :n]
+
+        def get_seq_length(self):
+            return self._n
+
+        def update(self, key_states, value_states, *args, **kwargs):
+            a, b = self._n, self._n + key_states.size(-2)
+            if b > self._k.size(2):                          # a long answer: make room for ROOM more tokens
+                self._k, self._v = (torch.cat([x, x.new_zeros((x.size(0), x.size(1), ROOM, x.size(3)))], 2) for x in (self._k, self._v))
+            self._k[:, :, a:b], self._v[:, :, a:b] = key_states, value_states
+            self._show(b)
+            return self.keys, self.values
+
+        def batch_select_indices(self, indices):
+            self._k, self._v = self._k[indices], self._v[indices]
+            self._show(self._n)
+
+    return Cache(layers=[Reserved(k[rows], v[rows]) for k, v in store])
+
+
+class BatchEngine:
+    def __init__(self, hf_id: str, read_budget: int = 24000, wide_residual: bool = False, attn: str = "sdpa",
+                 device: Optional[str] = None, dtype=torch.float16, seed: int = 0):
+        """read_budget: prompt tokens read in one pass. How many answers are written together follows from the free GPU memory."""
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+
+        self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
+        self.tok = AutoTokenizer.from_pretrained(hf_id)
+        self.model = AutoModelForCausalLM.from_pretrained(hf_id, dtype=dtype, attn_implementation=attn).to(self.device).eval()
+        self.read_budget, self.dtype = read_budget, dtype
+        c = self.model.config
+        heads = getattr(c, "num_key_value_heads", None) or c.num_attention_heads
+        dim = getattr(c, "head_dim", None) or c.hidden_size // c.num_attention_heads
+        self.kv_shape = (c.num_hidden_layers, heads, dim)
+        per_token = c.num_hidden_layers * heads * dim * 2 * torch.finfo(dtype).bits // 8
+        # "eager" attention keeps a full score matrix per head in memory, so its passes are also limited by that size.
+        self.max_scores = int(2.5e9 / 10 / c.num_attention_heads) if attn == "eager" else None
+        free = torch.cuda.mem_get_info(self.device)[0] if self.device.type == "cuda" else 2 ** 31
+        reading = read_budget * 80_000 + (2.5e9 if attn == "eager" else 0)
+        self.keep_budget = max(4000, int(0.92 * (free - reading) / per_token))
+        self.wide_residual = wide_residual
+        if wide_residual:
+            # Gemma 2 overflows in float16 only in the sum that runs through the layers. That sum is kept in float32,
+            # while every matrix product still runs in float16, which a T4 does several times faster than float32.
+            self.model.get_input_embeddings().register_forward_hook(lambda m, i, out: out.float())
+        self.rng = torch.Generator(device=self.device).manual_seed(seed)
+        eos = self.model.generation_config.eos_token_id
+        self.eos = set(eos if isinstance(eos, (list, tuple)) else [eos]) | {self.tok.eos_token_id}
+        self.eos.discard(None)
+        self.pad = self.tok.pad_token_id if self.tok.pad_token_id is not None else next(iter(self.eos))
+        self._trigger: Dict[str, torch.Tensor] = {}
+
+    # ------------------------------------------------------------------ helpers
+    def _amp(self):
+        if self.wide_residual and self.device.type == "cuda":
+            return torch.autocast("cuda", dtype=torch.float16)
+        return contextlib.nullcontext()
+
+    def _trigger_tokens(self, stops: Sequence[str]) -> set:
+        """Tokens whose text can end a stop string. Only after one of these is the text checked."""
+        key = "".join(stops)
+        if key not in self._trigger:
+            chars = {s[-1] for s in stops}
+            pieces = self.tok.batch_decode([[i] for i in range(len(self.tok))])
+            self._trigger[key] = {i for i, p in enumerate(pieces) if any(c in p for c in chars)}
+        return self._trigger[key]
+
+    def _left_pad(self, seqs: Sequence[Sequence[int]]):
+        width = max(map(len, seqs))
+        ids = torch.full((len(seqs), width), self.pad, dtype=torch.long)
+        mask = torch.zeros((len(seqs), width), dtype=torch.long)
+        for i, s in enumerate(seqs):
+            if len(s):
+                ids[i, width - len(s):] = torch.tensor(s, dtype=torch.long)
+                mask[i, width - len(s):] = 1
+        return ids.to(self.device), mask.to(self.device)
+
+    def _forward(self, ids, mask, cache):
+        pos = (mask.cumsum(1) - 1).clamp(min=0)[:, -ids.size(1):]
+        with self._amp():
+            out = self.model(input_ids=ids, attention_mask=mask, position_ids=pos, past_key_values=cache, use_cache=True, logits_to_keep=1)
+        return out.logits[:, -1].float()
+
+    def _pick(self, logits, temperature):
+        if temperature <= 0:
+            return logits.argmax(-1)
+        return torch.multinomial(torch.softmax(logits / temperature, -1), 1, generator=self.rng).squeeze(1)
+
+    # ------------------------------------------------------------------ one batch
+    def _reserve(self, rows: int, tokens: int):
+        layers, heads, dim = self.kv_shape
+        # Zeros, because padding positions are never written and must not hold NaN.
+        return [tuple(torch.zeros((rows, heads, tokens, dim), dtype=self.dtype, device=self.device) for _ in range(2)) for _ in range(layers)]
+
+    def _read(self, store, mask, texts: List[List[int]], end: int):
+        """Read `texts`, one per row of the store, so that each ends at token position `end`. Returns the logits after the last token."""
+        logits, a = [], 0
+        while a < len(texts):
+            b, wide = a, 0
+            while b < len(texts):
+                w = max(wide, len(texts[b]))
+                size = (b + 1 - a) * w
+                if b > a and (size > self.read_budget or self.max_scores and size * end > self.max_scores):
+                    break
+                b, wide = b + 1, w
+            if wide:                                         # rows without shared text have nothing to read here
+                ids, m = self._left_pad(texts[a:b])
+                mask[a:b, end - wide:end] = m
+                logits.append(self._forward(ids, mask[a:b, :end], _cache(store, slice(a, b), end - wide)))
+            a = b
+        return torch.cat(logits)
+
+    @torch.inference_mode()
+    def _run(self, prefixes: List[List[int]], owner: List[int], suffixes: List[List[int]], max_new: int, stops: Sequence[str], temperature: float):
+        n, wp = len(suffixes), max(map(len, prefixes))
+        width = wp + max(map(len, suffixes))
+        store = self._reserve(n, width + min(max_new, ROOM))
+        mask = torch.zeros((n, width), dtype=torch.long, device=self.device)
+        if wp:
+            shared = self._reserve(len(prefixes), wp)
+            shared_mask = torch.zeros((len(prefixes), wp), dtype=torch.long, device=self.device)
+            self._read(shared, shared_mask, prefixes, wp)
+            idx = torch.tensor(owner, device=self.device)
+            for own, once in zip(store, shared):
+                for x, y in zip(own, once):
+                    x[:, :, :wp] = y[idx]
+            mask[:, :wp] = shared_mask[idx]
+            del shared, own, once, x, y
+        logits = self._read(store, mask, suffixes, width)
+        cache = _cache(store, have=width)
+        del store
+
+        done: List[Optional[tuple]] = [None] * n
+        made: List[List[int]] = [[] for _ in range(n)]
+        trigger = self._trigger_tokens(stops) if stops else set()
+        live = list(range(n))                                # which request each row of the batch belongs to
+        for step in range(max_new):
+            nxt = self._pick(logits, temperature)
+            for row, tok in enumerate(nxt.tolist()):
+                r = live[row]
+                if done[r] is not None:
+                    continue
+                if tok in self.eos:
+                    done[r] = (self.tok.decode(made[r], skip_special_tokens=True), "eos")
+                    continue
+                made[r].append(tok)
+                if tok in trigger:
+                    text = self.tok.decode(made[r], skip_special_tokens=True)
+                    hits = [(text.find(s), -len(s), s) for s in stops if s in text]
+                    if hits:
+                        at, _, s = min(hits)
+                        done[r] = (text[:at], s)
+            keep = [row for row, r in enumerate(live) if done[r] is None]
+            if not keep or step == max_new - 1:
+                break
+            if len(keep) <= 0.6 * len(live):
+                idx = torch.tensor(keep, device=self.device)
+                cache.batch_select_indices(idx)
+                mask, nxt, live = mask[idx], nxt[idx], [live[k] for k in keep]
+            mask = torch.cat([mask, mask.new_ones((len(live), 1))], 1)
+            logits = self._forward(nxt.unsqueeze(1), mask, cache)
+        return [(d if d is not None else (self.tok.decode(m_, skip_special_tokens=True), None)) + (len(m_),) for d, m_ in zip(done, made)]
+
+    # ------------------------------------------------------------------ all requests
+    def _fits(self, n_prefix, count, wide_p, wide_s, max_new):
+        return count <= 256 and n_prefix * wide_p + count * (wide_p + wide_s + min(max_new, ROOM)) <= self.keep_budget
+
+    def _batches(self, prompts: List[List[int]], groups: List[object], max_new: int):
+        """Requests of one group share a prefix. Groups of similar length are packed together while they fit."""
+        members = defaultdict(list)
+        for i, g in enumerate(groups):
+            members[g].append(i)
+        units = []
+        for ids in members.values():
+            cut = common_prefix([prompts[i] for i in ids]) if len(ids) > 1 else 0
+            cut = min(cut, min(len(prompts[i]) for i in ids) - 1)       # at least one token must be left to read
+            ids.sort(key=lambda i: -len(prompts[i]))
+            units.append((cut, ids))
+        units.sort(key=lambda u: -len(prompts[u[1][0]]))
+
+        batch, wide_p, wide_s, count = [], 0, 0, 0
+        for cut, ids in units:
+            while ids:
+                p, w = max(wide_p, cut), max(wide_s, len(prompts[ids[0]]) - cut)
+                take = len(ids)
+                while take and not self._fits(len(batch) + 1, count + take, p, w, max_new):
+                    take = take // 2 if take > 8 else take - 1
+                whole = take == len(ids)
+                if batch and (take == 0 or not whole and take < 8):       # do not split a small group over two batches
+                    yield batch
+                    batch, wide_p, wide_s, count = [], 0, 0, 0
+                    continue
+                take = max(take, 1)
+                batch.append((cut, ids[:take]))
+                wide_p, wide_s, count, ids = p, w, count + take, ids[take:]
+        if batch:
+            yield batch
+
+    def generate(self, prompts: List[List[int]], groups: Optional[List[object]] = None, max_new: int = 64,
+                 stops: Optional[Sequence[str]] = None, temperature: float = 0.0) -> List[Reply]:
+        groups = groups if groups is not None else list(range(len(prompts)))
+        replies: List[Optional[Reply]] = [None] * len(prompts)
+        todo = list(self._batches(prompts, groups, max_new))
+        while todo:
+            batch = todo.pop(0)
+            order = [i for _, ids in batch for i in ids]
+            owner = [g for g, (_, ids) in enumerate(batch) for _ in ids]
+            prefixes = [prompts[ids[0]][:cut] for cut, ids in batch]
+            suffixes = [prompts[i][batch[g][0]:] for g, i in zip(owner, order)]
+            try:
+                out = self._run(prefixes, owner, suffixes, max_new, stops or [], temperature)
+            except torch.cuda.OutOfMemoryError:
+                torch.cuda.empty_cache()
+                if len(order) == 1:
+                    raise
+                half = len(batch) // 2
+                if half:
+                    todo[:0] = [batch[:half], batch[half:]]
+                else:
+                    cut, ids = batch[0]
+                    todo[:0] = [[(cut, ids[:len(ids) // 2])], [(cut, ids[len(ids) // 2:])]]
+                self.read_budget, self.keep_budget = int(self.read_budget * 0.9), int(self.keep_budget * 0.9)
+                print(f"[engine] out of memory with {len(order)} prompts, split in two", flush=True)
+                continue
+            first = set()
+            for i, g, (text, stop, made) in zip(order, owner, out):
+                read = len(prompts[i]) - (batch[g][0] if g in first else 0)
+                first.add(g)
+                replies[i] = Reply(text, stop, made, len(prompts[i]), read)
+        return replies
+
+
+def benchmark(engine: BatchEngine, name: str, prompts, groups, **kw) -> List[Reply]:
+    t = time.time()
+    out = engine.generate(prompts, groups, **kw)
+    if engine.device.type == "cuda":
+        torch.cuda.synchronize()
+    sec = time.time() - t
+    read, made, asked = sum(r.read_tokens for r in out), sum(r.new_tokens for r in out), sum(r.prompt_tokens for r in out)
+    peak = f", peak {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GiB" if engine.device.type == "cuda" else ""
+    print(f"[engine] {name}: {len(out)} calls {sec:.1f}s = {sec / len(out):.3f} s/call | {asked / len(out):.0f} prompt tokens, "
+          f"{100 * (1 - read / asked):.0f}% shared | {read / sec:.0f} read/s, {made / sec:.0f} written/s{peak}", flush=True)
+    return out

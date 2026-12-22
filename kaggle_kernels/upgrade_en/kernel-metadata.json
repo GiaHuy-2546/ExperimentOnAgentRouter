@@ -12,9 +12,7 @@
     "gpu"
   ],
   "machine_shape": "NvidiaTeslaT4",
-  "dataset_sources": [
-    "lmcu000/agentrouter-baseline-s1-outputs"
-  ],
+  "dataset_sources": [],
   "competition_sources": [],
   "kernel_sources": [],
   "model_sources": []

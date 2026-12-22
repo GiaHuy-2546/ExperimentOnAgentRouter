@@ -60,9 +60,14 @@ class RouterGNN(nn.Module):
         online_type: bool = False,
         learnable_temp: bool = False,
         use_residual: bool = False,
+        fix_edge_order: bool = False,
     ):
         super().__init__()
 
+        # HGTConv only applies the right relation weights when edge types arrive in the order of `metadata`.
+        # The released code passes them in the order of each graph file. False keeps that behaviour.
+        self.fix_edge_order = bool(fix_edge_order)
+        self.edge_type_order = [tuple(et) for et in metadata[1]]
         self.in_dim = int(in_dim)
         self.hid_dim = int(hid_dim)
         self.num_layers = int(num_layers)
@@ -267,6 +272,8 @@ class RouterGNN(nn.Module):
         return {k: self.dropout(v) for k, v in x_dict.items()}
 
     def _run_convs(self, x_dict, edge_index_dict, device_str: str):
+        if self.fix_edge_order:
+            edge_index_dict = {et: edge_index_dict[et] for et in self.edge_type_order if et in edge_index_dict}
         out = x_dict
         for li, conv in enumerate(self.convs):
             prev = out

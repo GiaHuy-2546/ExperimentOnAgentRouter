@@ -279,6 +279,89 @@ def _pick_client(replica_idx: Optional[int] = None) -> Optional[OpenAI]:
         _rr_counter += 1
         return c
 
+def link_messages(
+    agent: Dict[str, Any],
+    question: str,
+    context: str,
+    entity_names: List[str],
+    entity_meta: Dict[str, Dict[str, Any]],
+    rel_triples: Optional[List[Tuple[str, str, str]]],
+    k: int,
+    call_model: str,
+) -> List[Dict[str, str]]:
+    """The agent->entity request, shared by the live client below and by the offline batch in `scripts/llm_worker.py`."""
+    ent_block = "\n".join(
+        f"- {n} :: type={entity_meta.get(n, {}).get('type','?')}, "
+        f"mentions={int(entity_meta.get(n, {}).get('mentions',0))}, "
+        f"is_qhit={int(entity_meta.get(n, {}).get('is_qhit',0))}, "
+        f"is_support={int(entity_meta.get(n, {}).get('is_support',0))}"
+        for n in entity_names
+    )[:5000]
+    rel_block = "" if not rel_triples else "\n".join(
+        f"{s} --{r}--> {t}" for (s, r, t) in rel_triples[:60]
+    )[:1500]
+
+    backbone_desc = agent.get("backbone_desc", "")
+    sys = (
+        "TASK CLARIFICATION:\n"
+        "- Read the question and context to identify entities that act as clues and connectors for solving the problem.\n"
+        "- Prefer bridge/stepping-stone entities that help link the question to answers, not only final answers.\n"
+        "- If answer entities are among candidates, include them as well, alongside the supporting clue entities.\n"
+        "You MUST ROLEPLAY the specified Backbone Behavioral Contract exactly to make selections.\n"
+        "NO chain-of-thought, NO explanations, NO markdown, NO code fences.\n"
+        "Return JSON ONLY.\n"
+        "\n"
+        "STRICT OUTPUT CONTRACT v2:\n"
+        "- Output a single JSON object exactly matching the schema: "
+        '{"type":"object","required":["entities"],"properties":{"entities":{"type":"array","items":{"type":"string"},"minItems":1}}}\n'
+        "- Key order does not matter. No extra keys. No trailing text.\n"
+        "- Each item MUST be one of the provided candidate names (EXACT MATCH).\n"
+        "- Length: 1..TOP_K. If more than TOP_K are valid, keep the best TOP_K and drop the rest.\n"
+        "- If a chosen name is not in candidates, DROP it (do NOT rename). Ensure at least one item remains.\n"
+    )
+
+    # Put shared per-sample content FIRST to maximize vLLM Automatic Prefix Caching across all 24 agents
+    usr = (
+        f"QUESTION:\n{question}\n\n"
+        f"CONTEXT (truncated):\n{_truncate(context, 4000)}\n\n"
+        f"ENTITY_CANDIDATES (use EXACT names):\n{ent_block}\n\n"
+        f"TYPED_RELATIONS (optional):\n{rel_block}\n\n"
+        f"=== Backbone Behavioral Contract (emulate this behavior) ===\n{backbone_desc}\n\n"
+        f"AGENT_ROLE: {agent.get('role')}\nAGENT_STRATEGY: {agent.get('strategy')}\nTOP_K: {k}\n\n"
+        'Return ONLY:\n{"entities": ["<exact candidate>", "..."]}'
+    )
+
+    if "gemma" in call_model.lower():
+        return [{"role": "user", "content": f"{sys}\n\n{usr}"}]
+    return [{"role": "system", "content": sys}, {"role": "user", "content": usr}]
+
+
+def heuristic_links(entity_names: List[str], entity_meta: Dict[str, Dict[str, Any]], k: int) -> List[str]:
+    """Fallback when the LLM returns no usable name: most mentioned entities first."""
+    sup = {n for n, m in entity_meta.items() if m.get("is_support", 0) == 1}
+    qhit = {n for n, m in entity_meta.items() if m.get("is_qhit", 0) == 1}
+    base = list(sup) + [n for n in qhit if n not in sup]
+    rest = sorted(
+        [n for n in entity_names if n not in set(base)],
+        key=lambda n: (-int(entity_meta.get(n, {}).get('mentions', 0)), n.lower())
+    )
+    return (base + rest)[:k]
+
+
+class ReplayLinkConnector:
+    """Feeds agent->entity replies produced beforehand in one offline batch into the normal graph builder."""
+
+    use_llm = True
+
+    def __init__(self, raw_by_agent: Dict[str, str]):
+        self.raw_by_agent = raw_by_agent
+
+    def choose(self, agent, question, context, entity_names, entity_meta, rel_triples=None, top_k=None, replica_idx=None) -> List[str]:
+        k = int(top_k or agent.get("top_k", 50))
+        picked = _normalize_llm_output(self.raw_by_agent.get(agent["id"], ""), entity_names, k)
+        return picked or heuristic_links(entity_names, entity_meta, k)
+
+
 class AgentLLMConnector:
     def __init__(self, use_llm: bool = True, temperature: float = 0.0, max_tokens: int = 400):
         self.use_llm = bool(use_llm) and bool(_CLIENTS)
@@ -300,55 +383,10 @@ class AgentLLMConnector:
     ) -> List[str]:
         k = int(top_k or agent.get("top_k", 50))
 
-        ent_block = "\n".join(
-            f"- {n} :: type={entity_meta.get(n, {}).get('type','?')}, "
-            f"mentions={int(entity_meta.get(n, {}).get('mentions',0))}, "
-            f"is_qhit={int(entity_meta.get(n, {}).get('is_qhit',0))}, "
-            f"is_support={int(entity_meta.get(n, {}).get('is_support',0))}"
-            for n in entity_names
-        )[:5000]
-        rel_block = "" if not rel_triples else "\n".join(
-            f"{s} --{r}--> {t}" for (s, r, t) in rel_triples[:60]
-        )[:1500]
-
         # ---- LLM path via OpenAI (synchronous) ----
         if self.use_llm and self._client is not None:
-            backbone_desc = agent.get("backbone_desc", "")
-            sys = (
-                "TASK CLARIFICATION:\n"
-                "- Read the question and context to identify entities that act as clues and connectors for solving the problem.\n"
-                "- Prefer bridge/stepping-stone entities that help link the question to answers, not only final answers.\n"
-                "- If answer entities are among candidates, include them as well, alongside the supporting clue entities.\n"
-                "You MUST ROLEPLAY the specified Backbone Behavioral Contract exactly to make selections.\n"
-                "NO chain-of-thought, NO explanations, NO markdown, NO code fences.\n"
-                "Return JSON ONLY.\n"
-                "\n"
-                "STRICT OUTPUT CONTRACT v2:\n"
-                "- Output a single JSON object exactly matching the schema: "
-                '{"type":"object","required":["entities"],"properties":{"entities":{"type":"array","items":{"type":"string"},"minItems":1}}}\n'
-                "- Key order does not matter. No extra keys. No trailing text.\n"
-                "- Each item MUST be one of the provided candidate names (EXACT MATCH).\n"
-                "- Length: 1..TOP_K. If more than TOP_K are valid, keep the best TOP_K and drop the rest.\n"
-                "- If a chosen name is not in candidates, DROP it (do NOT rename). Ensure at least one item remains.\n"
-            )
-
-            # Put shared per-sample content FIRST to maximize vLLM Automatic Prefix Caching across all 24 agents
-            usr = (
-                f"QUESTION:\n{question}\n\n"
-                f"CONTEXT (truncated):\n{_truncate(context, 4000)}\n\n"
-                f"ENTITY_CANDIDATES (use EXACT names):\n{ent_block}\n\n"
-                f"TYPED_RELATIONS (optional):\n{rel_block}\n\n"
-                f"=== Backbone Behavioral Contract (emulate this behavior) ===\n{backbone_desc}\n\n"
-                f"AGENT_ROLE: {agent.get('role')}\nAGENT_STRATEGY: {agent.get('strategy')}\nTOP_K: {k}\n\n"
-                'Return ONLY:\n{"entities": ["<exact candidate>", "..."]}'
-            )
-
             call_model = os.environ.get("LLM_MODEL", "").strip() or agent.get("model") or self.model
-            if "gemma" in call_model.lower():
-                messages = [{"role": "user", "content": f"{sys}\n\n{usr}"}]
-            else:
-                messages = [{"role": "system", "content": sys},
-                            {"role": "user", "content": usr}]
+            messages = link_messages(agent, question, context, entity_names, entity_meta, rel_triples, k, call_model)
 
             _throttle_until_available(messages, self.max_tokens)
             client = _pick_client(replica_idx) or self._client
@@ -365,11 +403,4 @@ class AgentLLMConnector:
                 return picked
 
         # ---- Heuristic fallback ----
-        sup = {n for n, m in entity_meta.items() if m.get("is_support", 0) == 1}
-        qhit = {n for n, m in entity_meta.items() if m.get("is_qhit", 0) == 1}
-        base = list(sup) + [n for n in qhit if n not in sup]
-        rest = sorted(
-            [n for n in entity_names if n not in set(base)],
-            key=lambda n: (-int(entity_meta.get(n, {}).get('mentions', 0)), n.lower())
-        )
-        return (base + rest)[:k]
+        return heuristic_links(entity_names, entity_meta, k)

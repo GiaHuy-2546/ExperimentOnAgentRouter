@@ -5,20 +5,16 @@
   "language": "python",
   "kernel_type": "notebook",
   "is_private": true,
-  "enable_gpu": true,
+  "enable_gpu": false,
   "enable_tpu": false,
   "enable_internet": true,
-  "keywords": [
-    "gpu"
-  ],
-  "machine_shape": "NvidiaTeslaT4",
-  "dataset_sources": [
-    "lmcu000/agentrouter-baseline-s1-outputs"
-  ],
+  "keywords": [],
+  "dataset_sources": [],
   "competition_sources": [],
   "kernel_sources": [
     "lmcu000/agentrouter-upgrade-en",
-    "lmcu000/agentrouter-vietnamese-qa"
+    "lmcu000/agentrouter-vietnamese-qa",
+    "lmcu000/agentrouter-single-passage"
   ],
   "model_sources": []
 }
