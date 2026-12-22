@@ -10,8 +10,8 @@ epoch, so the result is the same as training them one after the other. The graph
 `RouterGroup.check` compares the scores with `model.forward` of the released classes.
 
 One thing found on the way: PyG's HGTConv assumes that edge types arrive in the order of the model's metadata. The
-released code passes them in the order of each graph file, so relation weights land on the wrong edges, and on different
-ones from graph to graph. `original` keeps that behaviour, `original_fixed` and `upgraded` use the right order.
+released code passes them in the order of each graph file, so most edges use the relation weight of another edge type.
+`original` keeps that behaviour, `original_fixed` and `upgraded` use the right order.
 """
 import math
 import random
@@ -157,7 +157,7 @@ class GraphBank:
                 rows = {"question": 1, "agent": len(self.agent_names), "entity": int(self.entity_n[i])}
                 parts = [(h, t, rows[self.edge_types[t][0]]) for h in range(HEADS) for t in order]
                 types = torch.cat([torch.full((m,), h * E + t) for h, t, m in parts])
-                cut = index2ptr(types.to(self.device), HEADS * E).tolist()
+                cut = index2ptr(types, HEADS * E).tolist()              # on the CPU, as in HGTConv: a GPU cuts unsorted types differently
                 at = 0
                 for h, t, m in parts:
                     used = {max(w for w in range(HEADS * E) if cut[w] <= row < cut[w + 1]) for row in (at, at + m - 1)}
