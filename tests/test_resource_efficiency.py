@@ -281,10 +281,29 @@ class TestResourceEfficiencyUtils(unittest.TestCase):
                 self.assertTrue(os.path.exists(p), f"Missing {fn}")
                 self.assertGreater(os.path.getsize(p), 0, f"Empty {fn}")
 
-            md = open(os.path.join(out_dir, "resource_efficiency_summary.md"), encoding="utf-8").read()
+            with open(os.path.join(out_dir, "resource_efficiency_summary.md"), encoding="utf-8") as mf:
+                md = mf.read()
             self.assertIn("Baseline S1", md)
             self.assertIn("Early-Exit Cascade", md)
             self.assertIn("51.58±0.65", md)
+
+    def test_pareto_frontier_is_monotonic_non_dominated(self):
+        pts = [
+            {"avg_latency_sec": 1.0, "F1_mean": 50.0},
+            {"avg_latency_sec": 1.0, "F1_mean": 55.0},
+            {"avg_latency_sec": 1.5, "F1_mean": 52.0},  # dominated
+            {"avg_latency_sec": 2.0, "F1_mean": 55.0},  # tie, worse x
+            {"avg_latency_sec": 2.5, "F1_mean": 60.0},
+            {"avg_latency_sec": 3.0, "F1_mean": 58.0},  # dominated
+        ]
+        front = _ra._pareto_frontier(pts, "avg_latency_sec")
+        self.assertEqual(
+            front,
+            [
+                {"avg_latency_sec": 1.0, "F1_mean": 55.0},
+                {"avg_latency_sec": 2.5, "F1_mean": 60.0},
+            ],
+        )
 
 
 if __name__ == "__main__":

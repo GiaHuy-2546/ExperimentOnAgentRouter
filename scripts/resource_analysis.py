@@ -342,7 +342,18 @@ def _load_s1_baseline(baseline_dir: str, task: str) -> Optional[Dict[str, Any]]:
         d = json.load(f)
     kg_sec = float(DEFAULT_GRAPH_LLM24_SEC.get(task, DEFAULT_GRAPH_LLM24_SEC["default"]))
     raw_bb = parse_backbone_costs("")
-    all_qa_sec = sum(6.0 * agent_call_latency_sec(f"BACKBONE::{bb}::AGENT::raw", raw_bb) for bb in raw_bb)
+    strat_mults = parse_strategy_costs("")
+    all_roles = ["raw", "cot", "sc", "mad", "react_reflect", "summary"]
+    all_qa_sec = sum(
+        agent_call_latency_sec(
+            f"BACKBONE::{bb}::AGENT::{role}",
+            raw_bb,
+            strategy_mults=strat_mults,
+            use_strategy_mult=True,
+        )
+        for bb in raw_bb
+        for role in all_roles
+    )
     tb = d.get("test_baselines", {})
     r_k24 = d.get("agentrouter_test_topk", {}).get("24") or d.get("router", {}).get("K=24") or {}
     if not r_k24:
@@ -419,6 +430,21 @@ def _pick_case_studies(task: str, runs_root: str) -> List[str]:
     return lines
 
 
+def _pareto_frontier(pts: Sequence[Dict[str, Any]], xkey: str, ykey: str = "F1_mean") -> List[Dict[str, Any]]:
+    """Return non-dominated upper-left Pareto frontier sorted by ascending `xkey`."""
+    if not pts:
+        return []
+    pts_s = sorted(pts, key=lambda p: (float(p[xkey]), -float(p[ykey])))
+    frontier: List[Dict[str, Any]] = []
+    best_y = -1e18
+    for p in pts_s:
+        y = float(p[ykey])
+        if y > best_y + 1e-9:
+            frontier.append(p)
+            best_y = y
+    return frontier
+
+
 def _plot_figures(all_data: Dict[str, Any], out_dir: str) -> None:
     try:
         import matplotlib
@@ -442,13 +468,18 @@ def _plot_figures(all_data: Dict[str, Any], out_dir: str) -> None:
         r1 = td["experiments"].get("R1_mbr_f1") or td["experiments"].get("R1_full24_zerollm")
         r2a = td["experiments"].get("R2a_pool18_no_gemma")
 
-        def _plot_series(ax, pts, xkey, label, marker, ls="-", color=None):
+        def _plot_series(ax, pts, xkey, label, marker, ls="-", color=None, frontier_only=False):
             if not pts:
                 return
-            pts_s = sorted(pts, key=lambda x: x[xkey])
+            if frontier_only:
+                ax.scatter([p[xkey] for p in pts], [p["F1_mean"] for p in pts],
+                           s=16, alpha=0.25, color=color, marker=marker, zorder=2)
+                pts_s = _pareto_frontier(pts, xkey)
+            else:
+                pts_s = sorted(pts, key=lambda x: x[xkey])
             xs = [p[xkey] for p in pts_s]
             ys = [p["F1_mean"] for p in pts_s]
-            ax.plot(xs, ys, marker=marker, linestyle=ls, linewidth=1.8, markersize=4.5, label=label, color=color)
+            ax.plot(xs, ys, marker=marker, linestyle=ls, linewidth=1.9, markersize=5.0, label=label, color=color, zorder=4)
 
         if r1:
             fk = [v for k, v in sorted(r1["topk"].items()) if k in (1, 2, 3, 5, 8, 10, 15, 24)]
@@ -459,12 +490,12 @@ def _plot_figures(all_data: Dict[str, Any], out_dir: str) -> None:
             _plot_series(ax_calls, r1["resource"].get("entropy_gated", []), "avg_total_llm_calls", "Entropy-Gated (24 pool)", "^", "-.", "#8e44ad")
             _plot_series(ax_lat, r1["resource"].get("entropy_gated", []), "avg_latency_sec", "Entropy-Gated (24 pool)", "^", "-.", "#8e44ad")
             cas = [p for p in r1["resource"].get("early_exit_cascade", []) if abs(p["cost_beta"] - 0.8) < 1e-6 or p["cost_beta"] == 0.0]
-            _plot_series(ax_calls, cas, "avg_total_llm_calls", "Early-Exit Cascade (24 pool)", "D", "-", "#e67e22")
-            _plot_series(ax_lat, cas, "avg_latency_sec", "Early-Exit Cascade (24 pool)", "D", "-", "#e67e22")
+            _plot_series(ax_calls, cas, "avg_total_llm_calls", "Early-Exit Cascade (24 pool, Pareto)", "D", "-", "#e67e22", frontier_only=True)
+            _plot_series(ax_lat, cas, "avg_latency_sec", "Early-Exit Cascade (24 pool, Pareto)", "D", "-", "#e67e22", frontier_only=True)
         if r2a:
             cas18 = r2a["resource"].get("early_exit_cascade", [])
-            _plot_series(ax_calls, cas18, "avg_total_llm_calls", "Pruned-18 + Cascade", "*", "-", "#27ae60")
-            _plot_series(ax_lat, cas18, "avg_latency_sec", "Pruned-18 + Cascade", "*", "-", "#27ae60")
+            _plot_series(ax_calls, cas18, "avg_total_llm_calls", "Pruned-18 + Cascade (Pareto)", "*", "-", "#27ae60", frontier_only=True)
+            _plot_series(ax_lat, cas18, "avg_latency_sec", "Pruned-18 + Cascade (Pareto)", "*", "-", "#27ae60", frontier_only=True)
         if base_ref:
             ax_calls.scatter([base_ref["total_calls"]], [base_ref["F1_mean"]], s=95, color="#c0392b", marker="X", zorder=6, label="Baseline (48 calls)")
             ax_lat.scatter([base_ref["latency_sec"]], [base_ref["F1_mean"]], s=95, color="#c0392b", marker="X", zorder=6, label="Baseline (48 calls)")
@@ -514,8 +545,9 @@ def _plot_figures(all_data: Dict[str, Any], out_dir: str) -> None:
             continue
         xs = list(range(len(labels)))
         bars = ax.bar(xs, f1s, width=0.55, color="#3498db", alpha=0.88, label="Test F1 (%, full pool)")
+        ax.set_ylim(0, max(f1s) * 1.18)
         for b, v, vr in zip(bars, f1s, vrams):
-            ax.text(b.get_x() + b.get_width() / 2.0, v + 0.4, f"{v:.1f}\n({vr:.0f}GB)", ha="center", va="bottom", fontsize=7.2)
+            ax.text(b.get_x() + b.get_width() / 2.0, v + max(f1s) * 0.015, f"{v:.1f}\n({vr:.0f}GB)", ha="center", va="bottom", fontsize=7.2)
         ax.set_xticks(xs)
         ax.set_xticklabels(labels, fontsize=8)
         ax.set_ylabel("Test F1 (%)", fontsize=9, color="#1f618d")
