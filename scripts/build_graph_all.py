@@ -30,6 +30,7 @@ def parse_args():
     ap.add_argument("--embed_max_length", type=int, default=256)
     ap.add_argument("--embed_batch_size", type=int, default=64)
     ap.add_argument("--embed", type=int, default=1)
+    ap.add_argument("--embed_device", type=str, choices=["auto", "cpu", "cuda"], default="auto")
     ap.add_argument("--embed_mode", type=str, choices=["id_only", "rich"], default="id_only")
     ap.add_argument("--include_struct_feat", type=int, default=0)
 
@@ -175,7 +176,9 @@ def main():
     embedder = None
     need_embedder = bool(args.embed) or (args.kg_mode == "zero_llm") or bool(args.sem_qref)
     if need_embedder:
-        if torch.cuda.is_available():
+        if args.embed_device != "auto":
+            dev = args.embed_device
+        elif torch.cuda.is_available():
             dev = "cuda"
         elif torch.backends.mps.is_available():
             dev = "mps"

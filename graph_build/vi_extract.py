@@ -175,48 +175,58 @@ class VietnameseKGExtractor:
             outputs.append(self._build_doc_triples(txt or "", ner_results_by_doc[idx], max_entities=max_entities))
         return outputs
 
-    def _stanza_sentence_rel(self, sent_text: str, a: str, b: str) -> str:
-        if self.stanza_nlp is None or len(sent_text) > 800:
-            return "dep:cooccur"
+    def _parse_stanza_sentence(self, sent_text: str):
+        """Parse a Vietnamese sentence ONCE with Stanza and return (words, id2w) or None."""
+        if self.stanza_nlp is None or len(sent_text) > 600:
+            return None
         try:
             doc = self.stanza_nlp(sent_text)
             if not doc.sentences:
-                return "dep:cooccur"
+                return None
             words = doc.sentences[0].words
-            a_low, b_low = a.lower(), b.lower()
-            a_ids = {w.id for w in words if w.text.lower() in a_low.split()}
-            b_ids = {w.id for w in words if w.text.lower() in b_low.split()}
-            id2w = {w.id: w for w in words}
-
-            def ancestors(wid_set):
-                anc = set()
-                for wid in wid_set:
-                    cur = wid
-                    steps = 0
-                    while cur in id2w and cur != 0 and steps < 20:
-                        anc.add(cur)
-                        cur = id2w[cur].head
-                        steps += 1
-                return anc
-
-            cand_ids = ancestors(a_ids) | ancestors(b_ids)
-            verbs, deps = [], []
-            for wid in cand_ids:
-                w = id2w.get(wid)
-                if not w:
-                    continue
-                if w.upos == "VERB":
-                    lem = normalize_space(w.lemma or w.text).lower()
-                    if lem:
-                        verbs.append(f"verb:{lem}")
-                if w.deprel in ("obl", "nmod", "nsubj", "obj", "conj", "appos", "case"):
-                    deps.append(f"dep:{w.deprel}")
-            if verbs:
-                return verbs[0]
-            if deps:
-                return deps[0]
+            return words, {w.id: w for w in words}
         except Exception:
-            pass
+            return None
+
+    @staticmethod
+    def _rel_from_parsed(parsed, a: str, b: str) -> str:
+        if parsed is None:
+            return "dep:cooccur"
+        words, id2w = parsed
+        a_toks = set(a.lower().split())
+        b_toks = set(b.lower().split())
+        a_ids = {w.id for w in words if w.text.lower() in a_toks}
+        b_ids = {w.id for w in words if w.text.lower() in b_toks}
+        if not a_ids and not b_ids:
+            return "dep:cooccur"
+
+        def ancestors(wid_set):
+            anc = set()
+            for wid in wid_set:
+                cur = wid
+                steps = 0
+                while cur in id2w and cur != 0 and steps < 20:
+                    anc.add(cur)
+                    cur = id2w[cur].head
+                    steps += 1
+            return anc
+
+        cand_ids = ancestors(a_ids) | ancestors(b_ids)
+        verbs, deps = [], []
+        for wid in cand_ids:
+            w = id2w.get(wid)
+            if not w:
+                continue
+            if w.upos == "VERB":
+                lem = normalize_space(w.lemma or w.text).lower()
+                if lem:
+                    verbs.append(f"verb:{lem}")
+            if w.deprel in ("obl", "nmod", "nsubj", "obj", "conj", "appos", "case"):
+                deps.append(f"dep:{w.deprel}")
+        if verbs:
+            return verbs[0]
+        if deps:
+            return deps[0]
         return "dep:cooccur"
 
     def _build_doc_triples(
@@ -253,8 +263,8 @@ class VietnameseKGExtractor:
         if not paragraphs:
             paragraphs = [text]
 
-        # Run Stanza on at most 18 entity-bearing sentences per doc for speed on T4
-        stanza_budget = 18 if self.stanza_nlp is not None else 0
+        # Run Stanza ONCE per eligible sentence (max 8 sentences per doc -> ~0.15s/doc on T4)
+        stanza_budget = 8 if self.stanza_nlp is not None else 0
 
         for para in paragraphs:
             m_title = _TITLE_LINE_RE.match(para)
@@ -267,7 +277,6 @@ class VietnameseKGExtractor:
             sents = [s.strip() for s in _SENT_SPLIT_RE.split(para) if s.strip()]
             for sent in sents:
                 s_low = sent.lower()
-                # Find entities appearing in this sentence (order by first occurrence)
                 present = []
                 for nm in real_names:
                     pos = s_low.find(nm.lower())
@@ -284,16 +293,18 @@ class VietnameseKGExtractor:
                 if len(s_ents) < 2:
                     continue
 
-                use_stanza_here = stanza_budget > 0
-                if use_stanza_here:
+                parsed = None
+                if stanza_budget > 0:
                     stanza_budget -= 1
+                    parsed = self._parse_stanza_sentence(sent)
+
                 for i in range(len(s_ents)):
                     for j in range(i + 1, len(s_ents)):
                         a, b = s_ents[i], s_ents[j]
                         if a.lower() == b.lower() or (a, b) in pair2rel:
                             continue
-                        if use_stanza_here and (j - i) <= 3:
-                            rel = self._stanza_sentence_rel(sent, a, b)
+                        if parsed is not None and (j - i) <= 3:
+                            rel = self._rel_from_parsed(parsed, a, b)
                         else:
                             rel = "dep:cooccur"
                         pair2rel[(a, b)] = rel

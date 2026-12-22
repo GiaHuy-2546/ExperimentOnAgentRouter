@@ -1,6 +1,6 @@
 {
   "id": "lmcu000/agentrouter-crosslingual-analysis",
-  "title": "AgentRouter+ Phase 2 Cross-Lingual Transfer & Paper Analysis",
+  "title": "agentrouter-crosslingual-analysis",
   "code_file": "kaggle_crosslingual_analysis.ipynb",
   "language": "python",
   "kernel_type": "notebook",

@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 from typing import Dict, List, Optional
+import threading
 import numpy as np
 import torch
 from transformers import AutoTokenizer, AutoModel
@@ -46,6 +47,7 @@ class HFBertEmbedder:
         self.batch_size = batch_size
         self.use_cache = bool(use_cache)
         self._cache: Dict[str, np.ndarray] = {}
+        self._lock = threading.Lock()
 
     def _format_text(self, text: str, role: str = "") -> str:
         t = str(text or "").strip()
@@ -70,30 +72,30 @@ class HFBertEmbedder:
             return np.zeros((0, 768), dtype=np.float32)
 
         formatted = [self._format_text(t, role=role) for t in texts]
-        if not self.use_cache:
-            return self._encode_uncached(formatted, normalize_embeddings=normalize_embeddings)
+        with self._lock:
+            if not self.use_cache:
+                return self._encode_uncached(formatted, normalize_embeddings=normalize_embeddings)
 
-        missing_texts: List[str] = []
-        missing_set = set()
-        for ft in formatted:
-            ck = f"{int(normalize_embeddings)}::{ft}"
-            if ck not in self._cache and ft not in missing_set:
-                missing_set.add(ft)
-                missing_texts.append(ft)
-
-        if missing_texts:
-            vecs = self._encode_uncached(missing_texts, normalize_embeddings=normalize_embeddings)
-            for ft, v in zip(missing_texts, vecs):
+            missing_texts: List[str] = []
+            missing_set = set()
+            for ft in formatted:
                 ck = f"{int(normalize_embeddings)}::{ft}"
-                self._cache[ck] = v
-            # Bound cache memory (~100k entries max)
-            if len(self._cache) > 100000:
-                self._cache.clear()
+                if ck not in self._cache and ft not in missing_set:
+                    missing_set.add(ft)
+                    missing_texts.append(ft)
 
-        return np.stack(
-            [self._cache[f"{int(normalize_embeddings)}::{ft}"] for ft in formatted],
-            axis=0,
-        )
+            if missing_texts:
+                vecs = self._encode_uncached(missing_texts, normalize_embeddings=normalize_embeddings)
+                for ft, v in zip(missing_texts, vecs):
+                    ck = f"{int(normalize_embeddings)}::{ft}"
+                    self._cache[ck] = v
+                if len(self._cache) > 100000:
+                    self._cache.clear()
+
+            return np.stack(
+                [self._cache[f"{int(normalize_embeddings)}::{ft}"] for ft in formatted],
+                axis=0,
+            )
 
     @torch.inference_mode()
     def _encode_uncached(self, texts: List[str], normalize_embeddings: bool = True) -> np.ndarray:

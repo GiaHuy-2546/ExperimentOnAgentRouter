@@ -1,6 +1,6 @@
 {
   "id": "lmcu000/agentrouter-upgrade-en",
-  "title": "AgentRouter+ Phase 2 Upgrade & Ablation (EN)",
+  "title": "agentrouter-upgrade-en",
   "code_file": "kaggle_upgrade_en.ipynb",
   "language": "python",
   "kernel_type": "notebook",
