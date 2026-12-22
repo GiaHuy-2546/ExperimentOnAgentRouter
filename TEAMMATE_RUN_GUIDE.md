@@ -29,9 +29,10 @@ Bản chạy trước cho thấy phần lớn điểm bị mất từ sớm hơn
 2. **Nếu không có link:** tải file `.ipynb` từ repo GitHub `GiaHuy-2546/ExperimentOnAgentRouter`, nhánh `main`, rồi vào *Create → New Notebook → File → Import Notebook*.
 3. **Cấu hình ở cột bên phải (*Settings*):**
    - *Accelerator*: **GPU T4 x2**. Không chọn P100.
-   - *Internet*: **On**. Nếu nút bị khóa, tài khoản cần xác minh số điện thoại trước.
+   - *Internet*: **On**. Nếu nút bị khóa, tài khoản cần xác minh số điện thoại trước. **Nhìn lại nút này ngay trước khi bấm chạy**, vì khi mở notebook nó có thể đang tắt.
 4. **Kiểm tra ô code đầu tiên** có `MODE = "FULL"`. Ngoài ra không cần đổi gì.
-5. **Chạy:** bấm *Save Version → Save & Run All (Commit)*. Sau đó có thể tắt máy. Đừng chỉ bấm *Run All* trong trình soạn thảo, vì phiên đó bị ngắt khi bạn rời đi và kết quả không được lưu.
+5. **Chạy:** bấm *Save Version → Save & Run All (Commit)*. Đừng chỉ bấm *Run All* trong trình soạn thảo, vì phiên đó bị ngắt khi bạn rời đi và kết quả không được lưu.
+6. **Đợi khoảng 5 phút rồi mở log.** Thấy dòng `code: 4374cdc ...` và không có `Could not resolve host` là máy có mạng, có thể tắt máy tính.
 
 Cả ba notebook dùng chung một phiên bản code cố định (dòng `CODE = ...` ở ô thứ hai), nên push thêm lên `main` không ảnh hưởng gì. Đừng sửa dòng này. Dòng `code: ...` trong log cho biết run đã dùng phiên bản nào.
 
@@ -66,7 +67,8 @@ Ngoài ra, dòng cuối của log là `total ... min` và **không** kèm chữ 
 | Hiện tượng | Cách xử lý |
 | :-- | :-- |
 | `Hãy chọn GPU T4 x2` | Chọn lại *Accelerator* rồi chạy lại. |
-| Lỗi khi clone hoặc cài thư viện | Kiểm tra *Internet* đang On rồi chạy lại. |
+| `Could not resolve host`, hoặc `Chưa có báo cáo` sau khoảng 5 phút | *Internet* đang tắt. Bật lên rồi chạy lại. |
+| Lỗi khác khi clone hoặc cài thư viện | Chạy lại một lần nữa; vẫn lỗi thì gửi log cho chủ dự án. |
 | `FAILED (exit code ...)` nhưng run vẫn chạy tiếp | Để yên. Chương trình tự thử lại, kết quả cuối vẫn dùng được nếu mục 5 đạt. |
 | Kết thúc với `stopped early`, hoặc không có `report.md` | Đừng sửa code. Gửi log và toàn bộ output cho chủ dự án. |
 
