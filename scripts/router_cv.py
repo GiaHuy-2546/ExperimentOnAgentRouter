@@ -83,24 +83,41 @@ class Worker:
         bank = self.bank(job["task"], str(spec["graph"]), agents, qids)
         folds = make_folds(groups, job["folds"])
         parts = [split_fold(folds, groups, k) for k in range(job["folds"])]
-        where = [(s, k) for s in range(job["seeds"]) for k in range(job["folds"])]
-        group = RouterGroup(spec, bank, table, agents, job["task"], [(s * 100 + k, parts[k][0], parts[k][1]) for s, k in where],
-                            epochs=job.get("epochs"))
-        gap, ready = group.check(), time.time()
-        log = group.fit()
-        probs = np.zeros((job["seeds"], len(qids), len(agents)), np.float32)
-        for (s, k), p in zip(where, group.predict([parts[k][2] for _, k in where])):
-            probs[s, parts[k][2]] = p.float().cpu().numpy()
+        probs, log, info = np.zeros((job["seeds"], len(qids), len(agents)), np.float32), {}, []
+        waiting = [[(s, k) for s in range(job["seeds"]) for k in range(job["folds"])]]
+        while waiting:
+            part = waiting.pop(0)
+            group = None
+            try:
+                t1 = time.time()
+                group = RouterGroup(spec, bank, table, agents, job["task"], [(s * 100 + k, parts[k][0], parts[k][1]) for s, k in part],
+                                    epochs=job.get("epochs"))
+                gap, t2 = group.check(), time.time()
+                fits = group.fit()
+                scores = [p.float().cpu().numpy() for p in group.predict([parts[k][2] for _, k in part])]
+            except torch.OutOfMemoryError:
+                if len(part) == 1:
+                    raise
+                print(f"[router] {job['name']}: {len(part)} routers do not fit on the GPU, training them in two halves", flush=True)
+                waiting = [part[:len(part) // 2], part[len(part) // 2:]] + waiting
+                group = None
+                torch.cuda.empty_cache()
+                continue
+            info.append(dict(routers=len(part), prepare=round(t2 - t1, 1), epoch_seconds=group.epoch_seconds, gap_to_released_scores=gap))
+            for (s, k), fit, p in zip(part, fits, scores):
+                probs[s, parts[k][2]] = p
+                log[(s, k)] = dict(fit, seed=s, fold=k)
         out = os.path.join(self.work, "router", "out", job["name"])
         np.savez_compressed(out + ".tmp.npz", probs=probs, folds=folds)
         os.replace(out + ".tmp.npz", out + ".npz")
         sec = time.time() - t0
         with open(out + ".json", "w", encoding="utf-8") as f:
-            json.dump(dict(job, seconds=round(sec, 1), prepare=round(ready - t0, 1), epoch_seconds=group.epoch_seconds,
-                           gap_to_released_scores=gap, fits=log), f)
+            json.dump(dict(job, seconds=round(sec, 1), groups=info, fits=[log[x] for x in sorted(log)]), f)
         f1 = [round(float(table.vote(torch.from_numpy(p).to(self.device)).mean()) * 100, 1) for p in probs]
-        print(f"[router] {job['name']}: weighted vote F1 per seed {f1}, best epochs {[x['best_epoch'] for x in log]}, {sec:.0f}s "
-              f"({ready - t0:.0f}s to prepare), scores differ from the released class by at most {gap:.1e}", flush=True)
+        gap = max(x["gap_to_released_scores"] for x in info)
+        peak = f", {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB" if self.device.type == "cuda" else ""
+        print(f"[router] {job['name']}: weighted vote F1 per seed {f1}, best epochs {[log[x]['best_epoch'] for x in sorted(log)]}, {sec:.0f}s{peak}, "
+              f"scores differ from the released class by at most {gap:.1e}", flush=True)
 
 
 def main():

@@ -71,7 +71,7 @@ def _ragged(start: np.ndarray, count: np.ndarray) -> np.ndarray:
 
 
 class GraphBatch:
-    """n graphs side by side: question [n, x], agents [n, A, x], entities filled up to [n, most, x], one list of edges."""
+    """Blocks of joined graphs: question [blocks, g, x], agents [blocks, g*A, x], entities [blocks, most, x], one list of edges."""
 
     def __init__(self, **kw):
         self.__dict__.update(kw)
@@ -94,8 +94,7 @@ class GraphBank:
         if all("struct_feat" in g["entity"] for g in graphs):
             self.struct = torch.cat([g["entity"].struct_feat for g in graphs]).float().to(device)
         self.entity_n = np.array([g["entity"].x.size(0) for g in graphs])
-        self.entity_at = torch.from_numpy(np.cumsum(self.entity_n) - self.entity_n).to(device)
-        self.count = torch.arange(int(self.entity_n.max()), device=device)
+        self.entity_at = np.cumsum(self.entity_n) - self.entity_n
 
         # Edges as (type, source, target). Those that reach the question or an agent come first: the last layer needs no other.
         number = {et: i for i, et in enumerate(self.edge_types)}
@@ -111,6 +110,8 @@ class GraphBank:
                 self.edge_head[i] += e.size(1) if self.edge_types[t][2] != "entity" else 0
         self.edge = torch.cat(parts, 1).to(device)
         self.edge_at = np.cumsum(self.edge_n) - self.edge_n
+        side = {nt: i for i, nt in enumerate(self.NODE_TYPES)}
+        self.ends = torch.tensor([[side[s] for s, _, _ in self.edge_types], [side[d] for _, _, d in self.edge_types]], device=device)
         ids = [(type_index or {}).get(str(getattr(g, "question_type", "") or "").strip().lower(), -1) for g in graphs]
         self.type_ids = torch.tensor(ids, dtype=torch.long, device=device)
         self._released = None
@@ -124,18 +125,25 @@ class GraphBank:
         return int(self.question.size(-1))
 
     def pick(self, ids: np.ndarray) -> GraphBatch:
-        n, most = len(ids), int(self.entity_n[ids].max())
+        """ids [blocks, g]: the g graphs of a block become one graph, with their nodes in a row."""
+        (blocks, g), ids = ids.shape, ids.reshape(-1)
+        count = self.entity_n[ids].reshape(blocks, g)
+        total, before = count.sum(1), np.cumsum(count, 1) - count
+        most = int(total.max())
+        ent = np.zeros(blocks * most, np.int64)             # unfilled places repeat row 0; no edge leads to them
+        ent[_ragged(np.arange(blocks) * most, total)] = _ragged(self.entity_at[ids], count.reshape(-1))
+        place = np.tile(np.arange(g), blocks)
+        shift = np.stack([place, before.reshape(-1), place * len(self.agent_names)])
         near, far = self.edge_head[ids], self.edge_n[ids] - self.edge_head[ids]
         rows = np.stack([np.concatenate([_ragged(self.edge_at[ids], near), _ragged(self.edge_at[ids] + near, far)]),
-                         np.concatenate([np.repeat(np.arange(n), near), np.repeat(np.arange(n), far)])])
-        rows = torch.from_numpy(rows).to(self.device, non_blocking=True)
-        at = torch.from_numpy(ids).to(self.device, non_blocking=True)
-        # Entity rows past the end of a graph hold a neighbour's features. No edge leads to them, so they change nothing.
-        ent = (self.entity_at[at].unsqueeze(1) + self.count[:most]).clamp(max=self.entity.size(0) - 1)
+                         np.concatenate([np.repeat(np.arange(len(ids)), near), np.repeat(np.arange(len(ids)), far)])])
+        at, ent, shift, rows = (torch.from_numpy(x).to(self.device, non_blocking=True) for x in (ids, ent, shift, rows))
         kind, src, dst = self.edge[:, rows[0]]
-        return GraphBatch(at=at, n=n, most=most, question=self.question[at], agent=self.agent[at], entity=self.entity[ent],
-                          struct=None if self.struct is None else self.struct[ent], kind=kind, src=src, dst=dst, slot=rows[1],
-                          near=int(near.sum()), type_ids=self.type_ids[at])
+        whole = lambda x, r: x.reshape(blocks, r, x.size(-1))
+        return GraphBatch(n=blocks, most=most, question=whole(self.question[at], g), agent=whole(self.agent[at], g * len(self.agent_names)),
+                          entity=whole(self.entity[ent], most), struct=None if self.struct is None else whole(self.struct[ent], most),
+                          kind=kind, src=src + shift[self.ends[0][kind], rows[1]], dst=dst + shift[self.ends[1][kind], rows[1]],
+                          slot=torch.div(rows[1], g, rounding_mode="floor"), near=int(near.sum()))
 
     def released_order(self) -> torch.Tensor:
         """
@@ -351,7 +359,7 @@ class RouterGroup:
 
     def _links(self, sizes: Dict[str, int], types, b, order=None):
         """Where each edge finds its source row (one row per edge type and source node) and its target node."""
-        r, kinds = b.n // self.m, list(sizes)
+        r, kinds = b.n // self.m, list(sizes)               # r blocks per router
         start = dict(zip(kinds, np.cumsum([0] + list(sizes.values()))[:-1]))
         starts = {k: [t for t, et in enumerate(types) if et[0] == k] for k in kinds}
         look, base = np.zeros((4, len(types)), np.int64), 0
@@ -423,37 +431,40 @@ class RouterGroup:
 
     def forward(self, ids: np.ndarray) -> Dict[str, Optional[torch.Tensor]]:
         """ids [routers, r] -> scores [routers, r, agents]."""
-        m, r = ids.shape
-        b, net = self.bank.pick(ids.reshape(-1)), self.net
-        out = {"task_logits": None, "type_logits": None, "type_ids": b.type_ids.view(m, r)}
-        side = lambda x: x.view(m, r, -1, x.size(-1))
-
+        (m, r), net, n_ag = ids.shape, self.net, len(self.names)
+        at = torch.from_numpy(ids).to(self.dev, non_blocking=True)
+        out = {"task_logits": None, "type_logits": None, "type_ids": self.bank.type_ids[at]}
         if isinstance(net, QueryMLPRouter):
-            h = side(b.question).squeeze(2)
+            h = self.bank.question[at]
             for i in (0, 4):
                 h = self._drop(F.gelu(self._norm(f"net.{i + 1}", self._lin(f"net.{i}", h))))
             h = self._lin("net.8", h)
             return dict(out, logits=self._scale(h) if net.learnable_temp else h)
 
-        n_ag = len(self.names)
         if isinstance(net, BipartiteGraphRouter):
-            x = {"question": self._lin("lin_q", side(b.question)), "agent": self._lin("lin_a", side(b.agent))}
-            slot = torch.arange(b.n, device=self.dev).repeat_interleave(n_ag).repeat(2)
-            ag, zero = torch.arange(n_ag, device=self.dev).repeat(b.n), torch.zeros(b.n * n_ag, dtype=torch.long, device=self.dev)
-            e = GraphBatch(n=b.n, slot=slot, kind=torch.cat([zero, zero + 1]), src=torch.cat([zero, ag]), dst=torch.cat([ag, zero]), near=2 * b.n * n_ag)
+            x = {"question": self._lin("lin_q", self.bank.question[at].unsqueeze(2)), "agent": self._lin("lin_a", self.bank.agent[at])}
+            n = m * r
+            slot = torch.arange(n, device=self.dev).repeat_interleave(n_ag).repeat(2)
+            ag, zero = torch.arange(n_ag, device=self.dev).repeat(n), torch.zeros(n * n_ag, dtype=torch.long, device=self.dev)
+            e = GraphBatch(n=n, slot=slot, kind=torch.cat([zero, zero + 1]), src=torch.cat([zero, ag]), dst=torch.cat([ag, zero]), near=2 * n * n_ag)
             q, a = self._convs(x, self._links({"question": 1, "agent": n_ag}, net.convs[0].edge_types, e), net.use_residual, "norms")
             logits = self._lin("scorer", self._drop(torch.tanh(self._lin("head_q", q) * self._lin("head_a", a)))).squeeze(-1)
             if net.factorized:
                 logits = logits + self._factors(q)
             return dict(out, logits=self._scale(logits) if net.learnable_temp else logits)
 
+        # The graphs of one router are joined into one block. With the released edge order each graph needs its own relation
+        # weights, so there every graph is a block.
+        order = None if net.fix_edge_order else self.bank.released_order()[at.reshape(-1)]
+        b = self.bank.pick(ids if order is None else ids.reshape(-1, 1))
+        side = lambda x: x.view(m, b.n // m, -1, x.size(-1))
         e = self._lin("lin_e", side(b.entity))
         if net.lin_e_struct is not None and b.struct is not None:
             e = e + self._lin("lin_e_struct.2", F.gelu(self._lin("lin_e_struct.0", side(b.struct))))
         x = {"question": self._lin("lin_q", side(b.question)), "entity": e, "agent": self._lin("lin_a", side(b.agent))}
-        order = None if net.fix_edge_order else self.bank.released_order()[b.at]
-        ln = self._links({"question": 1, "entity": b.most, "agent": n_ag}, self.bank.edge_types, b, order)
+        ln = self._links({k: v.size(2) for k, v in x.items()}, self.bank.edge_types, b, order)
         q, a = self._convs(x, ln, net.use_residual, "res_norms")
+        q, a = q.reshape(m, r, 1, -1), a.reshape(m, r, n_ag, -1)
         ah = self._lin("head_a", a)
         logits = self._lin("scorer", self._drop(torch.tanh(self._lin("head_q", q) * ah))).squeeze(-1)
         if net.factorized:
@@ -572,9 +583,9 @@ class RouterGroup:
         return torch.stack(out).tolist()
 
     @torch.no_grad()
-    def predict(self, ids: Sequence[Sequence[int]], at_once: int = 16) -> List[torch.Tensor]:
+    def predict(self, ids: Sequence[Sequence[int]]) -> List[torch.Tensor]:
         """Agent weights for each router's own list of questions."""
-        self.training = False
+        self.training, at_once = False, 16 if getattr(self.net, "fix_edge_order", True) else 4
         if not any(map(len, ids)):
             return [torch.zeros(0, len(self.names), device=self.dev) for _ in ids]
         self._open()
