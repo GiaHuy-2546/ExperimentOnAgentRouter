@@ -1,0 +1,56 @@
+{
+  "timings": {
+    "setup_sec": 267.04,
+    "tasks": {
+      "hotpotqa": {
+        "p1a_spacy_sec": 249.67,
+        "p1b_zerollm_sec": 289.87,
+        "p1b_zerollm_sec_per_q": 0.4141,
+        "p1c_reembed_sec": 140.2,
+        "p1b_llm24_sec": 4288.49,
+        "p1b_llm24_sec_per_q": 6.1264
+      },
+      "newsqa": {
+        "p1a_spacy_sec": 121.64,
+        "p1b_zerollm_sec": 85.96,
+        "p1b_zerollm_sec_per_q": 0.1228,
+        "p1c_reembed_sec": 66.15,
+        "p1b_llm24_sec": 1856.99,
+        "p1b_llm24_sec_per_q": 2.6528
+      }
+    },
+    "total_session_min": 679.68
+  },
+  "r4_e2e_bench": {
+    "qwen2p5_3b": {
+      "hf_id": "Qwen/Qwen2.5-3B-Instruct",
+      "startup_sec": 71.96,
+      "n_queries": 30,
+      "wall_sec": 11.32,
+      "sec_per_call": 0.3774,
+      "avg_prompt_tok": 50.0,
+      "avg_comp_tok": 8.3,
+      "nvidia_smi_mb": "13135, 15360\n13133, 15360"
+    },
+    "llama3p2_3b": {
+      "hf_id": "unsloth/Llama-3.2-3B-Instruct",
+      "startup_sec": 143.57,
+      "n_queries": 30,
+      "wall_sec": 9.56,
+      "sec_per_call": 0.3187,
+      "avg_prompt_tok": 55.3,
+      "avg_comp_tok": 8.7,
+      "nvidia_smi_mb": "13163, 15360\n13163, 15360"
+    },
+    "phi3p5_mini": {
+      "hf_id": "microsoft/Phi-3.5-mini-instruct",
+      "startup_sec": 158.66,
+      "n_queries": 30,
+      "wall_sec": 26.67,
+      "sec_per_call": 0.8891,
+      "avg_prompt_tok": 24.7,
+      "avg_comp_tok": 17.3,
+      "nvidia_smi_mb": "13145, 15360\n13143, 15360"
+    }
+  }
+}

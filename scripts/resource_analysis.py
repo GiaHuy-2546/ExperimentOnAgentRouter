@@ -467,6 +467,8 @@ def _plot_figures(all_data: Dict[str, Any], out_dir: str) -> None:
         base_ref = td.get("baseline_s1")
         r1 = td["experiments"].get("R1_mbr_f1") or td["experiments"].get("R1_full24_zerollm")
         r2a = td["experiments"].get("R2a_pool18_no_gemma")
+        r2c = td["experiments"].get("R2c_pool6_fast3x2")
+        r2e = td["experiments"].get("R2e_pool8_val_guided")
 
         def _plot_series(ax, pts, xkey, label, marker, ls="-", color=None, frontier_only=False):
             if not pts:
@@ -496,6 +498,15 @@ def _plot_figures(all_data: Dict[str, Any], out_dir: str) -> None:
             cas18 = r2a["resource"].get("early_exit_cascade", [])
             _plot_series(ax_calls, cas18, "avg_total_llm_calls", "Pruned-18 + Cascade (Pareto)", "*", "-", "#27ae60", frontier_only=True)
             _plot_series(ax_lat, cas18, "avg_latency_sec", "Pruned-18 + Cascade (Pareto)", "*", "-", "#27ae60", frontier_only=True)
+        if r2c:
+            cas6 = r2c["resource"].get("early_exit_cascade", [])
+            _plot_series(ax_calls, cas6, "avg_total_llm_calls", "Pruned-6 + Cascade (Pareto)", "P", "-", "#16a085", frontier_only=True)
+            _plot_series(ax_lat, cas6, "avg_latency_sec", "Pruned-6 + Cascade (Pareto)", "P", "-", "#16a085", frontier_only=True)
+        if r2e:
+            best_vg8 = _best_point(r2e["resource"].get("early_exit_cascade", []))
+            if best_vg8:
+                ax_calls.scatter([best_vg8["avg_total_llm_calls"]], [best_vg8["F1_mean"]], s=70, color="#d35400", marker="v", zorder=5, label="VG-Pool-8 + Cascade (best)")
+                ax_lat.scatter([best_vg8["avg_latency_sec"]], [best_vg8["F1_mean"]], s=70, color="#d35400", marker="v", zorder=5, label="VG-Pool-8 + Cascade (best)")
         if base_ref:
             ax_calls.scatter([base_ref["total_calls"]], [base_ref["F1_mean"]], s=95, color="#c0392b", marker="X", zorder=6, label="Baseline (48 calls)")
             ax_lat.scatter([base_ref["latency_sec"]], [base_ref["F1_mean"]], s=95, color="#c0392b", marker="X", zorder=6, label="Baseline (48 calls)")
@@ -545,7 +556,7 @@ def _plot_figures(all_data: Dict[str, Any], out_dir: str) -> None:
             continue
         xs = list(range(len(labels)))
         bars = ax.bar(xs, f1s, width=0.55, color="#3498db", alpha=0.88, label="Test F1 (%, full pool)")
-        ax.set_ylim(0, max(f1s) * 1.18)
+        ax.set_ylim(0, max(f1s) * 1.22)
         for b, v, vr in zip(bars, f1s, vrams):
             ax.text(b.get_x() + b.get_width() / 2.0, v + max(f1s) * 0.015, f"{v:.1f}\n({vr:.0f}GB)", ha="center", va="bottom", fontsize=7.2)
         ax.set_xticks(xs)
@@ -555,6 +566,7 @@ def _plot_figures(all_data: Dict[str, Any], out_dir: str) -> None:
         ax.grid(axis="y", linestyle="--", alpha=0.35)
 
         ax_r = ax.twinx()
+        ax_r.set_ylim(0, max(lats) * 1.15)
         ax_r.plot(xs, lats, color="#e74c3c", marker="o", linewidth=2.0, label="Pool Latency (s/q)")
         ax_r.set_ylabel("Full-Pool Latency (s/q)", fontsize=9, color="#922b21")
         h1, l1 = ax.get_legend_handles_labels()

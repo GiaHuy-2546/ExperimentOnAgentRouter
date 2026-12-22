@@ -1,0 +1,307 @@
+{
+  "task": "newsqa",
+  "n_val": 65,
+  "cost_exponent": 0.5,
+  "pools": [
+    {
+      "pool_size": 24,
+      "val_oracle_f1_pct": 78.33,
+      "oracle_drop_pct": 0.0,
+      "pool_latency_frac": 1.0,
+      "pool_vram_gb": 27.3,
+      "whitelist_file": "",
+      "agents": [
+        "BACKBONE::qwen2p5_3b::AGENT::raw",
+        "BACKBONE::qwen2p5_3b::AGENT::cot",
+        "BACKBONE::qwen2p5_3b::AGENT::sc",
+        "BACKBONE::qwen2p5_3b::AGENT::mad",
+        "BACKBONE::qwen2p5_3b::AGENT::react_reflect",
+        "BACKBONE::qwen2p5_3b::AGENT::summary",
+        "BACKBONE::llama3p2_3b::AGENT::raw",
+        "BACKBONE::llama3p2_3b::AGENT::cot",
+        "BACKBONE::llama3p2_3b::AGENT::sc",
+        "BACKBONE::llama3p2_3b::AGENT::mad",
+        "BACKBONE::llama3p2_3b::AGENT::react_reflect",
+        "BACKBONE::llama3p2_3b::AGENT::summary",
+        "BACKBONE::gemma2_2b::AGENT::raw",
+        "BACKBONE::gemma2_2b::AGENT::cot",
+        "BACKBONE::gemma2_2b::AGENT::sc",
+        "BACKBONE::gemma2_2b::AGENT::mad",
+        "BACKBONE::gemma2_2b::AGENT::react_reflect",
+        "BACKBONE::gemma2_2b::AGENT::summary",
+        "BACKBONE::phi3p5_mini::AGENT::raw",
+        "BACKBONE::phi3p5_mini::AGENT::cot",
+        "BACKBONE::phi3p5_mini::AGENT::sc",
+        "BACKBONE::phi3p5_mini::AGENT::mad",
+        "BACKBONE::phi3p5_mini::AGENT::react_reflect",
+        "BACKBONE::phi3p5_mini::AGENT::summary"
+      ]
+    },
+    {
+      "pool_size": 18,
+      "val_oracle_f1_pct": 78.33,
+      "oracle_drop_pct": 0.0,
+      "pool_latency_frac": 0.5461,
+      "pool_vram_gb": 27.3,
+      "whitelist_file": "runs/res_eff/newsqa/pruning_val/pruned_vg_18.json",
+      "agents": [
+        "BACKBONE::qwen2p5_3b::AGENT::raw",
+        "BACKBONE::llama3p2_3b::AGENT::raw",
+        "BACKBONE::phi3p5_mini::AGENT::summary",
+        "BACKBONE::qwen2p5_3b::AGENT::mad",
+        "BACKBONE::qwen2p5_3b::AGENT::summary",
+        "BACKBONE::llama3p2_3b::AGENT::summary",
+        "BACKBONE::gemma2_2b::AGENT::summary",
+        "BACKBONE::qwen2p5_3b::AGENT::sc",
+        "BACKBONE::gemma2_2b::AGENT::cot",
+        "BACKBONE::gemma2_2b::AGENT::raw",
+        "BACKBONE::qwen2p5_3b::AGENT::cot",
+        "BACKBONE::qwen2p5_3b::AGENT::react_reflect",
+        "BACKBONE::llama3p2_3b::AGENT::sc",
+        "BACKBONE::llama3p2_3b::AGENT::cot",
+        "BACKBONE::llama3p2_3b::AGENT::react_reflect",
+        "BACKBONE::llama3p2_3b::AGENT::mad",
+        "BACKBONE::phi3p5_mini::AGENT::raw",
+        "BACKBONE::phi3p5_mini::AGENT::sc"
+      ]
+    },
+    {
+      "pool_size": 12,
+      "val_oracle_f1_pct": 78.33,
+      "oracle_drop_pct": 0.0,
+      "pool_latency_frac": 0.4261,
+      "pool_vram_gb": 27.3,
+      "whitelist_file": "runs/res_eff/newsqa/pruning_val/pruned_vg_12.json",
+      "agents": [
+        "BACKBONE::qwen2p5_3b::AGENT::raw",
+        "BACKBONE::llama3p2_3b::AGENT::raw",
+        "BACKBONE::phi3p5_mini::AGENT::summary",
+        "BACKBONE::qwen2p5_3b::AGENT::mad",
+        "BACKBONE::qwen2p5_3b::AGENT::summary",
+        "BACKBONE::llama3p2_3b::AGENT::summary",
+        "BACKBONE::gemma2_2b::AGENT::summary",
+        "BACKBONE::qwen2p5_3b::AGENT::sc",
+        "BACKBONE::gemma2_2b::AGENT::cot",
+        "BACKBONE::gemma2_2b::AGENT::raw",
+        "BACKBONE::qwen2p5_3b::AGENT::cot",
+        "BACKBONE::qwen2p5_3b::AGENT::react_reflect"
+      ]
+    },
+    {
+      "pool_size": 8,
+      "val_oracle_f1_pct": 77.78,
+      "oracle_drop_pct": -0.55,
+      "pool_latency_frac": 0.1967,
+      "pool_vram_gb": 27.3,
+      "whitelist_file": "runs/res_eff/newsqa/pruning_val/pruned_vg_8.json",
+      "agents": [
+        "BACKBONE::qwen2p5_3b::AGENT::raw",
+        "BACKBONE::llama3p2_3b::AGENT::raw",
+        "BACKBONE::phi3p5_mini::AGENT::summary",
+        "BACKBONE::qwen2p5_3b::AGENT::mad",
+        "BACKBONE::qwen2p5_3b::AGENT::summary",
+        "BACKBONE::llama3p2_3b::AGENT::summary",
+        "BACKBONE::gemma2_2b::AGENT::summary",
+        "BACKBONE::qwen2p5_3b::AGENT::sc"
+      ]
+    },
+    {
+      "pool_size": 6,
+      "val_oracle_f1_pct": 76.07,
+      "oracle_drop_pct": -2.26,
+      "pool_latency_frac": 0.0874,
+      "pool_vram_gb": 21.3,
+      "whitelist_file": "runs/res_eff/newsqa/pruning_val/pruned_vg_6.json",
+      "agents": [
+        "BACKBONE::qwen2p5_3b::AGENT::raw",
+        "BACKBONE::llama3p2_3b::AGENT::raw",
+        "BACKBONE::phi3p5_mini::AGENT::summary",
+        "BACKBONE::qwen2p5_3b::AGENT::mad",
+        "BACKBONE::qwen2p5_3b::AGENT::summary",
+        "BACKBONE::llama3p2_3b::AGENT::summary"
+      ]
+    }
+  ],
+  "trace": [
+    {
+      "step": 1,
+      "agent_id": "BACKBONE::qwen2p5_3b::AGENT::raw",
+      "marginal_oracle_f1_gain": 0.606821,
+      "val_oracle_f1": 0.606821,
+      "val_mean_f1": 0.606821,
+      "call_latency_sec": 0.095,
+      "utility_score": 1.968789,
+      "pool_vram_gb": 6.5
+    },
+    {
+      "step": 2,
+      "agent_id": "BACKBONE::llama3p2_3b::AGENT::raw",
+      "marginal_oracle_f1_gain": 0.061284,
+      "val_oracle_f1": 0.668105,
+      "val_mean_f1": 0.544826,
+      "call_latency_sec": 0.114,
+      "utility_score": 0.181509,
+      "pool_vram_gb": 13.3
+    },
+    {
+      "step": 3,
+      "agent_id": "BACKBONE::phi3p5_mini::AGENT::summary",
+      "marginal_oracle_f1_gain": 0.053955,
+      "val_oracle_f1": 0.72206,
+      "val_mean_f1": 0.586527,
+      "call_latency_sec": 0.294,
+      "utility_score": 0.099509,
+      "pool_vram_gb": 21.3
+    },
+    {
+      "step": 4,
+      "agent_id": "BACKBONE::qwen2p5_3b::AGENT::mad",
+      "marginal_oracle_f1_gain": 0.019078,
+      "val_oracle_f1": 0.741138,
+      "val_mean_f1": 0.553287,
+      "call_latency_sec": 0.1235,
+      "utility_score": 0.054289,
+      "pool_vram_gb": 21.3
+    },
+    {
+      "step": 5,
+      "agent_id": "BACKBONE::qwen2p5_3b::AGENT::summary",
+      "marginal_oracle_f1_gain": 0.011105,
+      "val_oracle_f1": 0.752243,
+      "val_mean_f1": 0.563402,
+      "call_latency_sec": 0.0998,
+      "utility_score": 0.035161,
+      "pool_vram_gb": 21.3
+    },
+    {
+      "step": 6,
+      "agent_id": "BACKBONE::llama3p2_3b::AGENT::summary",
+      "marginal_oracle_f1_gain": 0.008425,
+      "val_oracle_f1": 0.760667,
+      "val_mean_f1": 0.524306,
+      "call_latency_sec": 0.1197,
+      "utility_score": 0.024353,
+      "pool_vram_gb": 21.3
+    },
+    {
+      "step": 7,
+      "agent_id": "BACKBONE::gemma2_2b::AGENT::summary",
+      "marginal_oracle_f1_gain": 0.015256,
+      "val_oracle_f1": 0.775924,
+      "val_mean_f1": 0.516032,
+      "call_latency_sec": 0.9482,
+      "utility_score": 0.015669,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 8,
+      "agent_id": "BACKBONE::qwen2p5_3b::AGENT::sc",
+      "marginal_oracle_f1_gain": 0.001923,
+      "val_oracle_f1": 0.777847,
+      "val_mean_f1": 0.613198,
+      "call_latency_sec": 0.1092,
+      "utility_score": 0.00582,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 9,
+      "agent_id": "BACKBONE::gemma2_2b::AGENT::cot",
+      "marginal_oracle_f1_gain": 0.005128,
+      "val_oracle_f1": 0.782975,
+      "val_mean_f1": 0.515135,
+      "call_latency_sec": 1.0836,
+      "utility_score": 0.004927,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 10,
+      "agent_id": "BACKBONE::gemma2_2b::AGENT::raw",
+      "marginal_oracle_f1_gain": 0.000342,
+      "val_oracle_f1": 0.783317,
+      "val_mean_f1": 0.521289,
+      "call_latency_sec": 0.903,
+      "utility_score": 0.00036,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 11,
+      "agent_id": "BACKBONE::qwen2p5_3b::AGENT::cot",
+      "marginal_oracle_f1_gain": -0.0,
+      "val_oracle_f1": 0.783317,
+      "val_mean_f1": 0.583508,
+      "call_latency_sec": 0.114,
+      "utility_score": 2e-06,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 12,
+      "agent_id": "BACKBONE::qwen2p5_3b::AGENT::react_reflect",
+      "marginal_oracle_f1_gain": -0.0,
+      "val_oracle_f1": 0.783317,
+      "val_mean_f1": 0.567581,
+      "call_latency_sec": 0.1187,
+      "utility_score": 2e-06,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 13,
+      "agent_id": "BACKBONE::llama3p2_3b::AGENT::sc",
+      "marginal_oracle_f1_gain": -0.0,
+      "val_oracle_f1": 0.783317,
+      "val_mean_f1": 0.514603,
+      "call_latency_sec": 0.1311,
+      "utility_score": 1e-06,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 14,
+      "agent_id": "BACKBONE::llama3p2_3b::AGENT::cot",
+      "marginal_oracle_f1_gain": -0.0,
+      "val_oracle_f1": 0.783317,
+      "val_mean_f1": 0.519399,
+      "call_latency_sec": 0.1368,
+      "utility_score": 1e-06,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 15,
+      "agent_id": "BACKBONE::llama3p2_3b::AGENT::react_reflect",
+      "marginal_oracle_f1_gain": -0.0,
+      "val_oracle_f1": 0.783317,
+      "val_mean_f1": 0.506169,
+      "call_latency_sec": 0.1425,
+      "utility_score": 1e-06,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 16,
+      "agent_id": "BACKBONE::llama3p2_3b::AGENT::mad",
+      "marginal_oracle_f1_gain": -0.0,
+      "val_oracle_f1": 0.783317,
+      "val_mean_f1": 0.510357,
+      "call_latency_sec": 0.1482,
+      "utility_score": 1e-06,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 17,
+      "agent_id": "BACKBONE::phi3p5_mini::AGENT::raw",
+      "marginal_oracle_f1_gain": -0.0,
+      "val_oracle_f1": 0.783317,
+      "val_mean_f1": 0.556405,
+      "call_latency_sec": 0.28,
+      "utility_score": 1e-06,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 18,
+      "agent_id": "BACKBONE::phi3p5_mini::AGENT::sc",
+      "marginal_oracle_f1_gain": -0.0,
+      "val_oracle_f1": 0.783317,
+      "val_mean_f1": 0.567882,
+      "call_latency_sec": 0.322,
+      "utility_score": 1e-06,
+      "pool_vram_gb": 27.3
+    }
+  ]
+}

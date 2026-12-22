@@ -1,0 +1,307 @@
+{
+  "task": "hotpotqa",
+  "n_val": 100,
+  "cost_exponent": 0.5,
+  "pools": [
+    {
+      "pool_size": 24,
+      "val_oracle_f1_pct": 71.24,
+      "oracle_drop_pct": 0.0,
+      "pool_latency_frac": 1.0,
+      "pool_vram_gb": 27.3,
+      "whitelist_file": "",
+      "agents": [
+        "BACKBONE::qwen2p5_3b::AGENT::raw",
+        "BACKBONE::qwen2p5_3b::AGENT::cot",
+        "BACKBONE::qwen2p5_3b::AGENT::sc",
+        "BACKBONE::qwen2p5_3b::AGENT::mad",
+        "BACKBONE::qwen2p5_3b::AGENT::react_reflect",
+        "BACKBONE::qwen2p5_3b::AGENT::summary",
+        "BACKBONE::llama3p2_3b::AGENT::raw",
+        "BACKBONE::llama3p2_3b::AGENT::cot",
+        "BACKBONE::llama3p2_3b::AGENT::sc",
+        "BACKBONE::llama3p2_3b::AGENT::mad",
+        "BACKBONE::llama3p2_3b::AGENT::react_reflect",
+        "BACKBONE::llama3p2_3b::AGENT::summary",
+        "BACKBONE::gemma2_2b::AGENT::raw",
+        "BACKBONE::gemma2_2b::AGENT::cot",
+        "BACKBONE::gemma2_2b::AGENT::sc",
+        "BACKBONE::gemma2_2b::AGENT::mad",
+        "BACKBONE::gemma2_2b::AGENT::react_reflect",
+        "BACKBONE::gemma2_2b::AGENT::summary",
+        "BACKBONE::phi3p5_mini::AGENT::raw",
+        "BACKBONE::phi3p5_mini::AGENT::cot",
+        "BACKBONE::phi3p5_mini::AGENT::sc",
+        "BACKBONE::phi3p5_mini::AGENT::mad",
+        "BACKBONE::phi3p5_mini::AGENT::react_reflect",
+        "BACKBONE::phi3p5_mini::AGENT::summary"
+      ]
+    },
+    {
+      "pool_size": 18,
+      "val_oracle_f1_pct": 71.24,
+      "oracle_drop_pct": 0.0,
+      "pool_latency_frac": 0.5026,
+      "pool_vram_gb": 27.3,
+      "whitelist_file": "runs/res_eff/hotpotqa/pruning_val/pruned_vg_18.json",
+      "agents": [
+        "BACKBONE::qwen2p5_3b::AGENT::summary",
+        "BACKBONE::llama3p2_3b::AGENT::raw",
+        "BACKBONE::phi3p5_mini::AGENT::mad",
+        "BACKBONE::qwen2p5_3b::AGENT::sc",
+        "BACKBONE::gemma2_2b::AGENT::summary",
+        "BACKBONE::llama3p2_3b::AGENT::react_reflect",
+        "BACKBONE::qwen2p5_3b::AGENT::cot",
+        "BACKBONE::llama3p2_3b::AGENT::mad",
+        "BACKBONE::phi3p5_mini::AGENT::react_reflect",
+        "BACKBONE::gemma2_2b::AGENT::mad",
+        "BACKBONE::phi3p5_mini::AGENT::summary",
+        "BACKBONE::qwen2p5_3b::AGENT::raw",
+        "BACKBONE::qwen2p5_3b::AGENT::react_reflect",
+        "BACKBONE::llama3p2_3b::AGENT::summary",
+        "BACKBONE::llama3p2_3b::AGENT::sc",
+        "BACKBONE::qwen2p5_3b::AGENT::mad",
+        "BACKBONE::llama3p2_3b::AGENT::cot",
+        "BACKBONE::phi3p5_mini::AGENT::raw"
+      ]
+    },
+    {
+      "pool_size": 12,
+      "val_oracle_f1_pct": 71.24,
+      "oracle_drop_pct": -0.0,
+      "pool_latency_frac": 0.4086,
+      "pool_vram_gb": 27.3,
+      "whitelist_file": "runs/res_eff/hotpotqa/pruning_val/pruned_vg_12.json",
+      "agents": [
+        "BACKBONE::qwen2p5_3b::AGENT::summary",
+        "BACKBONE::llama3p2_3b::AGENT::raw",
+        "BACKBONE::phi3p5_mini::AGENT::mad",
+        "BACKBONE::qwen2p5_3b::AGENT::sc",
+        "BACKBONE::gemma2_2b::AGENT::summary",
+        "BACKBONE::llama3p2_3b::AGENT::react_reflect",
+        "BACKBONE::qwen2p5_3b::AGENT::cot",
+        "BACKBONE::llama3p2_3b::AGENT::mad",
+        "BACKBONE::phi3p5_mini::AGENT::react_reflect",
+        "BACKBONE::gemma2_2b::AGENT::mad",
+        "BACKBONE::phi3p5_mini::AGENT::summary",
+        "BACKBONE::qwen2p5_3b::AGENT::raw"
+      ]
+    },
+    {
+      "pool_size": 8,
+      "val_oracle_f1_pct": 70.99,
+      "oracle_drop_pct": -0.24,
+      "pool_latency_frac": 0.2109,
+      "pool_vram_gb": 27.3,
+      "whitelist_file": "runs/res_eff/hotpotqa/pruning_val/pruned_vg_8.json",
+      "agents": [
+        "BACKBONE::qwen2p5_3b::AGENT::summary",
+        "BACKBONE::llama3p2_3b::AGENT::raw",
+        "BACKBONE::phi3p5_mini::AGENT::mad",
+        "BACKBONE::qwen2p5_3b::AGENT::sc",
+        "BACKBONE::gemma2_2b::AGENT::summary",
+        "BACKBONE::llama3p2_3b::AGENT::react_reflect",
+        "BACKBONE::qwen2p5_3b::AGENT::cot",
+        "BACKBONE::llama3p2_3b::AGENT::mad"
+      ]
+    },
+    {
+      "pool_size": 6,
+      "val_oracle_f1_pct": 70.68,
+      "oracle_drop_pct": -0.56,
+      "pool_latency_frac": 0.1837,
+      "pool_vram_gb": 27.3,
+      "whitelist_file": "runs/res_eff/hotpotqa/pruning_val/pruned_vg_6.json",
+      "agents": [
+        "BACKBONE::qwen2p5_3b::AGENT::summary",
+        "BACKBONE::llama3p2_3b::AGENT::raw",
+        "BACKBONE::phi3p5_mini::AGENT::mad",
+        "BACKBONE::qwen2p5_3b::AGENT::sc",
+        "BACKBONE::gemma2_2b::AGENT::summary",
+        "BACKBONE::llama3p2_3b::AGENT::react_reflect"
+      ]
+    }
+  ],
+  "trace": [
+    {
+      "step": 1,
+      "agent_id": "BACKBONE::qwen2p5_3b::AGENT::summary",
+      "marginal_oracle_f1_gain": 0.52831,
+      "val_oracle_f1": 0.52831,
+      "val_mean_f1": 0.52831,
+      "call_latency_sec": 0.0998,
+      "utility_score": 1.672755,
+      "pool_vram_gb": 6.5
+    },
+    {
+      "step": 2,
+      "agent_id": "BACKBONE::llama3p2_3b::AGENT::raw",
+      "marginal_oracle_f1_gain": 0.119095,
+      "val_oracle_f1": 0.647405,
+      "val_mean_f1": 0.519016,
+      "call_latency_sec": 0.114,
+      "utility_score": 0.352731,
+      "pool_vram_gb": 13.3
+    },
+    {
+      "step": 3,
+      "agent_id": "BACKBONE::phi3p5_mini::AGENT::mad",
+      "marginal_oracle_f1_gain": 0.039714,
+      "val_oracle_f1": 0.687119,
+      "val_mean_f1": 0.546046,
+      "call_latency_sec": 0.364,
+      "utility_score": 0.065827,
+      "pool_vram_gb": 21.3
+    },
+    {
+      "step": 4,
+      "agent_id": "BACKBONE::qwen2p5_3b::AGENT::sc",
+      "marginal_oracle_f1_gain": 0.006,
+      "val_oracle_f1": 0.693119,
+      "val_mean_f1": 0.519302,
+      "call_latency_sec": 0.1092,
+      "utility_score": 0.018154,
+      "pool_vram_gb": 21.3
+    },
+    {
+      "step": 5,
+      "agent_id": "BACKBONE::gemma2_2b::AGENT::summary",
+      "marginal_oracle_f1_gain": 0.010667,
+      "val_oracle_f1": 0.703786,
+      "val_mean_f1": 0.467168,
+      "call_latency_sec": 0.9482,
+      "utility_score": 0.010955,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 6,
+      "agent_id": "BACKBONE::llama3p2_3b::AGENT::react_reflect",
+      "marginal_oracle_f1_gain": 0.003,
+      "val_oracle_f1": 0.706786,
+      "val_mean_f1": 0.496266,
+      "call_latency_sec": 0.1425,
+      "utility_score": 0.007949,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 7,
+      "agent_id": "BACKBONE::qwen2p5_3b::AGENT::cot",
+      "marginal_oracle_f1_gain": 0.002143,
+      "val_oracle_f1": 0.708929,
+      "val_mean_f1": 0.526255,
+      "call_latency_sec": 0.114,
+      "utility_score": 0.006348,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 8,
+      "agent_id": "BACKBONE::llama3p2_3b::AGENT::mad",
+      "marginal_oracle_f1_gain": 0.001,
+      "val_oracle_f1": 0.709929,
+      "val_mean_f1": 0.507254,
+      "call_latency_sec": 0.1482,
+      "utility_score": 0.002599,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 9,
+      "agent_id": "BACKBONE::phi3p5_mini::AGENT::react_reflect",
+      "marginal_oracle_f1_gain": 0.000952,
+      "val_oracle_f1": 0.710881,
+      "val_mean_f1": 0.550588,
+      "call_latency_sec": 0.35,
+      "utility_score": 0.001611,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 10,
+      "agent_id": "BACKBONE::gemma2_2b::AGENT::mad",
+      "marginal_oracle_f1_gain": 0.001,
+      "val_oracle_f1": 0.711881,
+      "val_mean_f1": 0.452549,
+      "call_latency_sec": 1.1739,
+      "utility_score": 0.000923,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 11,
+      "agent_id": "BACKBONE::phi3p5_mini::AGENT::summary",
+      "marginal_oracle_f1_gain": 0.000476,
+      "val_oracle_f1": 0.712357,
+      "val_mean_f1": 0.541355,
+      "call_latency_sec": 0.294,
+      "utility_score": 0.000879,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 12,
+      "agent_id": "BACKBONE::qwen2p5_3b::AGENT::raw",
+      "marginal_oracle_f1_gain": -0.0,
+      "val_oracle_f1": 0.712357,
+      "val_mean_f1": 0.513985,
+      "call_latency_sec": 0.095,
+      "utility_score": 2e-06,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 13,
+      "agent_id": "BACKBONE::qwen2p5_3b::AGENT::react_reflect",
+      "marginal_oracle_f1_gain": -0.0,
+      "val_oracle_f1": 0.712357,
+      "val_mean_f1": 0.515738,
+      "call_latency_sec": 0.1187,
+      "utility_score": 1e-06,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 14,
+      "agent_id": "BACKBONE::llama3p2_3b::AGENT::summary",
+      "marginal_oracle_f1_gain": -0.0,
+      "val_oracle_f1": 0.712357,
+      "val_mean_f1": 0.509873,
+      "call_latency_sec": 0.1197,
+      "utility_score": 1e-06,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 15,
+      "agent_id": "BACKBONE::llama3p2_3b::AGENT::sc",
+      "marginal_oracle_f1_gain": -0.0,
+      "val_oracle_f1": 0.712357,
+      "val_mean_f1": 0.518444,
+      "call_latency_sec": 0.1311,
+      "utility_score": 1e-06,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 16,
+      "agent_id": "BACKBONE::qwen2p5_3b::AGENT::mad",
+      "marginal_oracle_f1_gain": -0.0,
+      "val_oracle_f1": 0.712357,
+      "val_mean_f1": 0.502826,
+      "call_latency_sec": 0.1235,
+      "utility_score": 1e-06,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 17,
+      "agent_id": "BACKBONE::llama3p2_3b::AGENT::cot",
+      "marginal_oracle_f1_gain": -0.0,
+      "val_oracle_f1": 0.712357,
+      "val_mean_f1": 0.519,
+      "call_latency_sec": 0.1368,
+      "utility_score": 1e-06,
+      "pool_vram_gb": 27.3
+    },
+    {
+      "step": 18,
+      "agent_id": "BACKBONE::phi3p5_mini::AGENT::raw",
+      "marginal_oracle_f1_gain": 0.0,
+      "val_oracle_f1": 0.712357,
+      "val_mean_f1": 0.552546,
+      "call_latency_sec": 0.28,
+      "utility_score": 1e-06,
+      "pool_vram_gb": 27.3
+    }
+  ]
+}

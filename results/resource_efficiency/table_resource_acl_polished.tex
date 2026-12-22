@@ -1,0 +1,34 @@
+\begin{table*}[t]
+\centering
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{llccccccc}
+\toprule
+Dataset & Tier / Method & F1 (\%) & EM (\%) & Calls/q & Lat.\ (s/q) & Tokens/q & VRAM (GB) & $\Delta$Calls / $\Delta$Lat \\
+\midrule
+\multirow{9}{*}{HotpotQA}
+  & Baseline S1 (48-call, 4 BB)       & $51.58 \pm 0.65$ & 39.00 & 48.00 & 13.96 & 37,680 & 27.3 & --- \\
+  & T2-Ref: KG-LLM-24 ($K{=}24$)      & $51.54 \pm 1.23$ & \textbf{40.00} & 48.00 & 15.80 & 38,833 & 27.3 & 0\% / +13\% \\
+  & T2: KG-ZeroLLM ($K{=}24$)         & $51.15 \pm 0.71$ & 39.67 & 24.00 & 10.04 & 18,433 & 27.3 & -50\% / -28\% \\
+  & T4a: Adaptive Top-$p$ (24 pool)   & $51.11 \pm 0.14$ & 39.00 & 12.00 & 3.73  & 9,161  & 27.3 & -75\% / -73\% \\
+  & T4b: Entropy-Gated (24 pool)      & $51.26 \pm 1.10$ & 38.67 & 5.99  & 1.74  & 4,564  & 27.3 & -88\% / -88\% \\
+  & T4c: Cascade (24 pool)            & $50.82 \pm 0.42$ & 38.00 & 3.45  & 1.11  & 2,620  & 27.3 & -93\% / -92\% \\
+  & T3a: Pool-18 (no Gemma2) + Casc.  & $51.68 \pm 3.11$ & 38.67 & 5.92  & 1.47  & 4,508  & \textbf{21.3} & -88\% / -89\% \\
+  & T3d: VG-Pool-8 + Cascade          & \textbf{52.04 $\pm$ 1.15} & 39.00 & 5.15  & 1.47  & 3,963  & 27.3 & -89\% / -89\% \\
+  & T3e: Pool-6 ($3{\times}2$) + Casc. & $50.68 \pm 1.23$ & 38.67 & \textbf{2.90} & \textbf{0.92} & \textbf{2,098} & \textbf{21.3} & \textbf{-94\% / -93\%} \\
+\midrule
+\multirow{9}{*}{NewsQA}
+  & Baseline S1 (48-call, 4 BB)       & $65.28 \pm 0.24$ & \textbf{51.47} & 48.00 & 12.00 & 37,680 & 27.3 & --- \\
+  & T2-Ref: KG-LLM-24 ($K{=}24$)      & $63.97 \pm 0.28$ & 50.49 & 48.00 & 13.32 & 38,840 & 27.3 & 0\% / +11\% \\
+  & T2: KG-ZeroLLM ($K{=}24$)         & $64.04 \pm 0.56$ & 49.51 & 24.00 & 9.77  & 18,440 & 27.3 & -50\% / -19\% \\
+  & T4a: Adaptive Top-$p$ (24 pool)   & $63.40 \pm 0.85$ & 49.51 & 11.23 & 3.44  & 8,491  & 27.3 & -77\% / -71\% \\
+  & T4b: Entropy-Gated (24 pool)      & $63.40 \pm 0.85$ & 49.51 & 11.34 & 3.52  & 8,573  & 27.3 & -76\% / -71\% \\
+  & T4c: Cascade (24 pool)            & $62.95 \pm 1.10$ & 47.55 & 3.67  & 0.90  & 2,764  & 27.3 & -92\% / -92\% \\
+  & T3a: Pool-18 (no Gemma2) + Casc.  & $63.64 \pm 1.44$ & 49.02 & 3.04  & 0.55  & 2,296  & \textbf{21.3} & -94\% / -95\% \\
+  & T3b: Pool-12 ($3{\times}4$) + Casc. & $65.34 \pm 0.74$ & 49.51 & 4.37  & 0.83  & 3,300  & \textbf{21.3} & -91\% / -93\% \\
+  & T3e: Pool-6 ($3{\times}2$) + Casc. & \textbf{65.89 $\pm$ 0.69} & \textbf{51.47} & \textbf{2.82} & \textbf{0.54} & \textbf{2,062} & \textbf{21.3} & \textbf{-94\% / -96\%} \\
+\bottomrule
+\end{tabular}
+\caption{Four-tier resource compression ladder on HotpotQA ($n{=}100$) and NewsQA ($n{=}68$), averaged over 3 random seeds (42, 43, 44). Latency reflects calibrated end-to-end Kaggle T4$\times$2 wall-clock cost (graph construction + 2D backbone$\times$strategy QA calls). \textbf{Bold} indicates best F1/EM or lowest cost per benchmark. Full pool ablation including VG-Pool-12 and VG-Pool-8 is reported in \texttt{resource\_efficiency\_summary.md}.}
+\label{tab:resource_efficiency}
+\end{table*}

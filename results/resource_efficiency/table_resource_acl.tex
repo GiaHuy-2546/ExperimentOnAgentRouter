@@ -1,0 +1,34 @@
+\begin{table*}[t]
+\centering
+\small
+\begin{tabular}{llccccccc}
+\toprule
+Dataset & Method & F1 (\%) & EM (\%) & Calls/q & Lat. (s/q) & Tokens/q & VRAM (GB) & $\Delta$Calls \\
+\midrule
+HOTPOTQA & Baseline (48-call) & 51.58 & 39.00 & 48.0 & 13.96 & 37680 & 27.3 & -0\% \\
+HOTPOTQA & KG-LLM-24 (K=24) & 51.54 & 40.00 & 48.0 & 15.80 & 38833 & 27.3 & -0\% \\
+HOTPOTQA & KG-ZeroLLM (K=24) & 51.15 & 39.67 & 24.0 & 10.04 & 18433 & 27.3 & -50\% \\
+HOTPOTQA & Adaptive Top-$p$ (24) & 51.11 & 39.00 & 12.0 & 3.73 & 9161 & 27.3 & -75\% \\
+HOTPOTQA & Entropy-Gated (24) & 51.26 & 38.67 & 6.0 & 1.74 & 4564 & 27.3 & -88\% \\
+HOTPOTQA & Cascade (24) & 50.82 & 38.00 & 3.5 & 1.11 & 2620 & 27.3 & -93\% \\
+HOTPOTQA & Pruned-18 + Cascade & 51.68 & 38.67 & 5.9 & 1.47 & 4508 & 21.3 & -88\% \\
+HOTPOTQA & Pruned-12 + Cascade & 50.54 & 38.00 & 5.6 & 1.48 & 4231 & 21.3 & -88\% \\
+HOTPOTQA & VG-Pruned-12 + Cascade & 48.68 & 36.67 & 5.5 & 1.54 & 4156 & 27.3 & -89\% \\
+HOTPOTQA & VG-Pruned-8 + Cascade & 52.04 & 39.00 & 5.2 & 1.47 & 3963 & 27.3 & -89\% \\
+HOTPOTQA & Pruned-6 + Cascade & 50.68 & 38.67 & 2.9 & 0.92 & 2098 & 21.3 & -94\% \\
+NEWSQA & Baseline (48-call) & 65.28 & 51.47 & 48.0 & 12.00 & 37680 & 27.3 & -0\% \\
+NEWSQA & KG-LLM-24 (K=24) & 63.97 & 50.49 & 48.0 & 13.32 & 38840 & 27.3 & -0\% \\
+NEWSQA & KG-ZeroLLM (K=24) & 64.04 & 49.51 & 24.0 & 9.77 & 18440 & 27.3 & -50\% \\
+NEWSQA & Adaptive Top-$p$ (24) & 63.40 & 49.51 & 11.2 & 3.44 & 8491 & 27.3 & -77\% \\
+NEWSQA & Entropy-Gated (24) & 63.40 & 49.51 & 11.3 & 3.52 & 8573 & 27.3 & -76\% \\
+NEWSQA & Cascade (24) & 62.95 & 47.55 & 3.7 & 0.90 & 2764 & 27.3 & -92\% \\
+NEWSQA & Pruned-18 + Cascade & 63.64 & 49.02 & 3.0 & 0.55 & 2296 & 21.3 & -94\% \\
+NEWSQA & Pruned-12 + Cascade & 65.34 & 49.51 & 4.4 & 0.83 & 3300 & 21.3 & -91\% \\
+NEWSQA & VG-Pruned-12 + Cascade & 63.38 & 48.04 & 2.6 & 0.58 & 1836 & 27.3 & -95\% \\
+NEWSQA & VG-Pruned-8 + Cascade & 62.81 & 48.04 & 4.4 & 1.03 & 3166 & 27.3 & -91\% \\
+NEWSQA & Pruned-6 + Cascade & 65.89 & 51.47 & 2.8 & 0.54 & 2062 & 21.3 & -94\% \\
+\bottomrule
+\end{tabular}
+\caption{Resource-efficiency compression ladder across HotpotQA and NewsQA (Kaggle T4$\times$2, 3-seed mean).}
+\label{tab:resource_efficiency}
+\end{table*}
