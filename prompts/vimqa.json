@@ -1,0 +1,10 @@
+[
+  "yes_no",
+  "bridge_person",
+  "bridge_location",
+  "bridge_time",
+  "bridge_number",
+  "bridge_entity",
+  "comparison",
+  "other"
+]

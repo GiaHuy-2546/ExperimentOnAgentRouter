@@ -1,0 +1,20 @@
+{
+  "id": "lmcu000/agentrouter-crosslingual-analysis",
+  "title": "AgentRouter+ Phase 2 Cross-Lingual Transfer & Paper Analysis",
+  "code_file": "kaggle_crosslingual_analysis.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_tpu": "false",
+  "enable_internet": "true",
+  "dataset_sources": [
+    "lmcu000/agentrouter-baseline-s1-outputs"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [
+    "lmcu000/agentrouter-upgrade-en",
+    "lmcu000/agentrouter-vietnamese-qa"
+  ],
+  "model_sources": []
+}

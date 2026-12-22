@@ -188,21 +188,37 @@ def cooccurrence_edges(nlp, text: str, window_size: int = 0) -> List[Tuple[str,s
     return list(edges)
 
 def question_hit_entities(question: str, entities: List[Dict[str,Any]]) -> Set[str]:
-    ql = question.lower()
-    hits=set()
+    import unicodedata
+    ql = unicodedata.normalize("NFC", str(question or "").lower())
+    q_tokens = set(re.findall(r"[^\W_]+", ql, flags=re.UNICODE))
+    hits = set()
     for e in entities:
-        name=e["id"]
-        if name.lower() in ql or any(tok and tok.lower() in ql for tok in name.split()):
+        name = e["id"]
+        nl = unicodedata.normalize("NFC", str(name or "").lower())
+        if not nl:
+            continue
+        if nl in ql:
+            hits.add(name)
+            continue
+        toks = [t for t in re.findall(r"[^\W_]+", nl, flags=re.UNICODE) if len(t) >= 3]
+        if toks and any(t in q_tokens for t in toks):
             hits.add(name)
     return hits
 
 def match_question_entities_sem(embedder, question: str, entities: List[Dict[str,Any]], top_k_sem=6, min_sim=0.35) -> Set[str]:
     if embedder is None or not entities: return set()
     import numpy as np
-    qv = embedder.encode([question], normalize_embeddings=True)
+    try:
+        qv = embedder.encode([question], normalize_embeddings=True, role="query")
+    except TypeError:
+        qv = embedder.encode([question], normalize_embeddings=True)
     qv = np.asarray(qv); qv = qv[0] if qv.ndim==2 and qv.shape[0]==1 else qv.reshape(-1)
     cand = [e["id"] for e in entities]
-    c_vecs = embedder.encode(cand, normalize_embeddings=True); c_vecs = np.asarray(c_vecs)
+    try:
+        c_vecs = embedder.encode(cand, normalize_embeddings=True, role="passage")
+    except TypeError:
+        c_vecs = embedder.encode(cand, normalize_embeddings=True)
+    c_vecs = np.asarray(c_vecs)
     if c_vecs.ndim == 1: c_vecs = c_vecs.reshape(1,-1)
     sims = np.dot(c_vecs, qv)
     ranked = sorted(zip(cand, sims), key=lambda x: x[1], reverse=True)

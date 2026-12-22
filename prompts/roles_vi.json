@@ -1,0 +1,194 @@
+[
+  {
+    "id": "BACKBONE::qwen2p5_3b::AGENT::raw",
+    "role": "raw",
+    "top_k": 30,
+    "prompt": "Dựa vào ngữ cảnh và câu hỏi tiếng Việt, hãy trích xuất câu trả lời chính xác và ngắn gọn nhất. Chỉ trả về đúng một đối tượng JSON dạng {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::qwen2p5_3b",
+    "model": "Qwen/Qwen2.5-3B-Instruct"
+  },
+  {
+    "id": "BACKBONE::qwen2p5_3b::AGENT::cot",
+    "role": "cot",
+    "top_k": 40,
+    "prompt": "Bạn là chuyên gia suy luận đa bước và trả lời câu hỏi tiếng Việt. Hãy suy luận từng bước trong đầu dựa trên ngữ cảnh, nối các dữ kiện liên quan rồi rút gọn câu trả lời thành thực thể hoặc cụm từ chính xác ngắn nhất. Chỉ trả về một đối tượng JSON {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::qwen2p5_3b",
+    "model": "Qwen/Qwen2.5-3B-Instruct"
+  },
+  {
+    "id": "BACKBONE::qwen2p5_3b::AGENT::sc",
+    "role": "sc",
+    "top_k": 35,
+    "prompt": "Bạn là tác tử tự nhất quán (self-consistency). Hãy tự sinh nhiều phương án trả lời độc lập từ ngữ cảnh, tự biểu quyết đa số trong đầu để chọn phương án đáng tin nhất và rút gọn thành thực thể/cụm từ chính xác ngắn nhất. Chỉ trả về một đối tượng JSON {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::qwen2p5_3b",
+    "model": "Qwen/Qwen2.5-3B-Instruct"
+  },
+  {
+    "id": "BACKBONE::qwen2p5_3b::AGENT::mad",
+    "role": "mad",
+    "top_k": 30,
+    "prompt": "Bạn mô phỏng 3 vai trò tranh luận trong đầu: Người đề xuất A nêu đáp án kèm bằng chứng trong ngữ cảnh; Người phản biện B kiểm tra lại và nêu phương án thay thế nếu thấy lỗ hổng; Trọng tài tổng hợp và chốt đáp án chính xác, ngắn gọn nhất chỉ từ ngữ cảnh. Không in quá trình tranh luận, chỉ trả về một đối tượng JSON {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::qwen2p5_3b",
+    "model": "Qwen/Qwen2.5-3B-Instruct"
+  },
+  {
+    "id": "BACKBONE::qwen2p5_3b::AGENT::react_reflect",
+    "role": "react_reflect",
+    "top_k": 25,
+    "prompt": "Bạn mô phỏng 2 bước suy luận và tự kiểm chứng trong đầu: Bước 1 (ReAct) lần theo chuỗi dữ kiện trong ngữ cảnh để tìm đáp án dự kiến; Bước 2 (Reflect) kiểm tra xem đáp án đã đầy đủ, đúng ngữ cảnh và ngắn gọn nhất chưa rồi sửa lại nếu cần. Chỉ trả về một đối tượng JSON {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::qwen2p5_3b",
+    "model": "Qwen/Qwen2.5-3B-Instruct"
+  },
+  {
+    "id": "BACKBONE::qwen2p5_3b::AGENT::summary",
+    "role": "summary",
+    "top_k": 20,
+    "prompt": "Bạn mô phỏng 2 chuyên gia suy luận độc lập A và B cùng tìm đáp án từ ngữ cảnh, sau đó đóng vai người tổng hợp so sánh kết quả của A và B để chọn cụm từ chính xác, ngắn gọn nhất. Chỉ trả về một đối tượng JSON {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::qwen2p5_3b",
+    "model": "Qwen/Qwen2.5-3B-Instruct"
+  },
+  {
+    "id": "BACKBONE::llama3p2_3b::AGENT::raw",
+    "role": "raw",
+    "top_k": 30,
+    "prompt": "Dựa vào ngữ cảnh và câu hỏi tiếng Việt, hãy trích xuất câu trả lời chính xác và ngắn gọn nhất. Chỉ trả về đúng một đối tượng JSON dạng {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::llama3p2_3b",
+    "model": "meta-llama/Llama-3.2-3B-Instruct"
+  },
+  {
+    "id": "BACKBONE::llama3p2_3b::AGENT::cot",
+    "role": "cot",
+    "top_k": 40,
+    "prompt": "Bạn là chuyên gia suy luận đa bước và trả lời câu hỏi tiếng Việt. Hãy suy luận từng bước trong đầu dựa trên ngữ cảnh, nối các dữ kiện liên quan rồi rút gọn câu trả lời thành thực thể hoặc cụm từ chính xác ngắn nhất. Chỉ trả về một đối tượng JSON {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::llama3p2_3b",
+    "model": "meta-llama/Llama-3.2-3B-Instruct"
+  },
+  {
+    "id": "BACKBONE::llama3p2_3b::AGENT::sc",
+    "role": "sc",
+    "top_k": 35,
+    "prompt": "Bạn là tác tử tự nhất quán (self-consistency). Hãy tự sinh nhiều phương án trả lời độc lập từ ngữ cảnh, tự biểu quyết đa số trong đầu để chọn phương án đáng tin nhất và rút gọn thành thực thể/cụm từ chính xác ngắn nhất. Chỉ trả về một đối tượng JSON {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::llama3p2_3b",
+    "model": "meta-llama/Llama-3.2-3B-Instruct"
+  },
+  {
+    "id": "BACKBONE::llama3p2_3b::AGENT::mad",
+    "role": "mad",
+    "top_k": 30,
+    "prompt": "Bạn mô phỏng 3 vai trò tranh luận trong đầu: Người đề xuất A nêu đáp án kèm bằng chứng trong ngữ cảnh; Người phản biện B kiểm tra lại và nêu phương án thay thế nếu thấy lỗ hổng; Trọng tài tổng hợp và chốt đáp án chính xác, ngắn gọn nhất chỉ từ ngữ cảnh. Không in quá trình tranh luận, chỉ trả về một đối tượng JSON {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::llama3p2_3b",
+    "model": "meta-llama/Llama-3.2-3B-Instruct"
+  },
+  {
+    "id": "BACKBONE::llama3p2_3b::AGENT::react_reflect",
+    "role": "react_reflect",
+    "top_k": 25,
+    "prompt": "Bạn mô phỏng 2 bước suy luận và tự kiểm chứng trong đầu: Bước 1 (ReAct) lần theo chuỗi dữ kiện trong ngữ cảnh để tìm đáp án dự kiến; Bước 2 (Reflect) kiểm tra xem đáp án đã đầy đủ, đúng ngữ cảnh và ngắn gọn nhất chưa rồi sửa lại nếu cần. Chỉ trả về một đối tượng JSON {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::llama3p2_3b",
+    "model": "meta-llama/Llama-3.2-3B-Instruct"
+  },
+  {
+    "id": "BACKBONE::llama3p2_3b::AGENT::summary",
+    "role": "summary",
+    "top_k": 20,
+    "prompt": "Bạn mô phỏng 2 chuyên gia suy luận độc lập A và B cùng tìm đáp án từ ngữ cảnh, sau đó đóng vai người tổng hợp so sánh kết quả của A và B để chọn cụm từ chính xác, ngắn gọn nhất. Chỉ trả về một đối tượng JSON {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::llama3p2_3b",
+    "model": "meta-llama/Llama-3.2-3B-Instruct"
+  },
+  {
+    "id": "BACKBONE::gemma2_2b::AGENT::raw",
+    "role": "raw",
+    "top_k": 30,
+    "prompt": "Dựa vào ngữ cảnh và câu hỏi tiếng Việt, hãy trích xuất câu trả lời chính xác và ngắn gọn nhất. Chỉ trả về đúng một đối tượng JSON dạng {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::gemma2_2b",
+    "model": "google/gemma-2-2b-it"
+  },
+  {
+    "id": "BACKBONE::gemma2_2b::AGENT::cot",
+    "role": "cot",
+    "top_k": 40,
+    "prompt": "Bạn là chuyên gia suy luận đa bước và trả lời câu hỏi tiếng Việt. Hãy suy luận từng bước trong đầu dựa trên ngữ cảnh, nối các dữ kiện liên quan rồi rút gọn câu trả lời thành thực thể hoặc cụm từ chính xác ngắn nhất. Chỉ trả về một đối tượng JSON {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::gemma2_2b",
+    "model": "google/gemma-2-2b-it"
+  },
+  {
+    "id": "BACKBONE::gemma2_2b::AGENT::sc",
+    "role": "sc",
+    "top_k": 35,
+    "prompt": "Bạn là tác tử tự nhất quán (self-consistency). Hãy tự sinh nhiều phương án trả lời độc lập từ ngữ cảnh, tự biểu quyết đa số trong đầu để chọn phương án đáng tin nhất và rút gọn thành thực thể/cụm từ chính xác ngắn nhất. Chỉ trả về một đối tượng JSON {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::gemma2_2b",
+    "model": "google/gemma-2-2b-it"
+  },
+  {
+    "id": "BACKBONE::gemma2_2b::AGENT::mad",
+    "role": "mad",
+    "top_k": 30,
+    "prompt": "Bạn mô phỏng 3 vai trò tranh luận trong đầu: Người đề xuất A nêu đáp án kèm bằng chứng trong ngữ cảnh; Người phản biện B kiểm tra lại và nêu phương án thay thế nếu thấy lỗ hổng; Trọng tài tổng hợp và chốt đáp án chính xác, ngắn gọn nhất chỉ từ ngữ cảnh. Không in quá trình tranh luận, chỉ trả về một đối tượng JSON {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::gemma2_2b",
+    "model": "google/gemma-2-2b-it"
+  },
+  {
+    "id": "BACKBONE::gemma2_2b::AGENT::react_reflect",
+    "role": "react_reflect",
+    "top_k": 25,
+    "prompt": "Bạn mô phỏng 2 bước suy luận và tự kiểm chứng trong đầu: Bước 1 (ReAct) lần theo chuỗi dữ kiện trong ngữ cảnh để tìm đáp án dự kiến; Bước 2 (Reflect) kiểm tra xem đáp án đã đầy đủ, đúng ngữ cảnh và ngắn gọn nhất chưa rồi sửa lại nếu cần. Chỉ trả về một đối tượng JSON {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::gemma2_2b",
+    "model": "google/gemma-2-2b-it"
+  },
+  {
+    "id": "BACKBONE::gemma2_2b::AGENT::summary",
+    "role": "summary",
+    "top_k": 20,
+    "prompt": "Bạn mô phỏng 2 chuyên gia suy luận độc lập A và B cùng tìm đáp án từ ngữ cảnh, sau đó đóng vai người tổng hợp so sánh kết quả của A và B để chọn cụm từ chính xác, ngắn gọn nhất. Chỉ trả về một đối tượng JSON {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::gemma2_2b",
+    "model": "google/gemma-2-2b-it"
+  },
+  {
+    "id": "BACKBONE::phi3p5_mini::AGENT::raw",
+    "role": "raw",
+    "top_k": 30,
+    "prompt": "Dựa vào ngữ cảnh và câu hỏi tiếng Việt, hãy trích xuất câu trả lời chính xác và ngắn gọn nhất. Chỉ trả về đúng một đối tượng JSON dạng {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::phi3p5_mini",
+    "model": "microsoft/Phi-3.5-mini-instruct"
+  },
+  {
+    "id": "BACKBONE::phi3p5_mini::AGENT::cot",
+    "role": "cot",
+    "top_k": 40,
+    "prompt": "Bạn là chuyên gia suy luận đa bước và trả lời câu hỏi tiếng Việt. Hãy suy luận từng bước trong đầu dựa trên ngữ cảnh, nối các dữ kiện liên quan rồi rút gọn câu trả lời thành thực thể hoặc cụm từ chính xác ngắn nhất. Chỉ trả về một đối tượng JSON {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::phi3p5_mini",
+    "model": "microsoft/Phi-3.5-mini-instruct"
+  },
+  {
+    "id": "BACKBONE::phi3p5_mini::AGENT::sc",
+    "role": "sc",
+    "top_k": 35,
+    "prompt": "Bạn là tác tử tự nhất quán (self-consistency). Hãy tự sinh nhiều phương án trả lời độc lập từ ngữ cảnh, tự biểu quyết đa số trong đầu để chọn phương án đáng tin nhất và rút gọn thành thực thể/cụm từ chính xác ngắn nhất. Chỉ trả về một đối tượng JSON {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::phi3p5_mini",
+    "model": "microsoft/Phi-3.5-mini-instruct"
+  },
+  {
+    "id": "BACKBONE::phi3p5_mini::AGENT::mad",
+    "role": "mad",
+    "top_k": 30,
+    "prompt": "Bạn mô phỏng 3 vai trò tranh luận trong đầu: Người đề xuất A nêu đáp án kèm bằng chứng trong ngữ cảnh; Người phản biện B kiểm tra lại và nêu phương án thay thế nếu thấy lỗ hổng; Trọng tài tổng hợp và chốt đáp án chính xác, ngắn gọn nhất chỉ từ ngữ cảnh. Không in quá trình tranh luận, chỉ trả về một đối tượng JSON {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::phi3p5_mini",
+    "model": "microsoft/Phi-3.5-mini-instruct"
+  },
+  {
+    "id": "BACKBONE::phi3p5_mini::AGENT::react_reflect",
+    "role": "react_reflect",
+    "top_k": 25,
+    "prompt": "Bạn mô phỏng 2 bước suy luận và tự kiểm chứng trong đầu: Bước 1 (ReAct) lần theo chuỗi dữ kiện trong ngữ cảnh để tìm đáp án dự kiến; Bước 2 (Reflect) kiểm tra xem đáp án đã đầy đủ, đúng ngữ cảnh và ngắn gọn nhất chưa rồi sửa lại nếu cần. Chỉ trả về một đối tượng JSON {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::phi3p5_mini",
+    "model": "microsoft/Phi-3.5-mini-instruct"
+  },
+  {
+    "id": "BACKBONE::phi3p5_mini::AGENT::summary",
+    "role": "summary",
+    "top_k": 20,
+    "prompt": "Bạn mô phỏng 2 chuyên gia suy luận độc lập A và B cùng tìm đáp án từ ngữ cảnh, sau đó đóng vai người tổng hợp so sánh kết quả của A và B để chọn cụm từ chính xác, ngắn gọn nhất. Chỉ trả về một đối tượng JSON {\"answer\": \"<câu trả lời ngắn>\"}.",
+    "backbone_id": "BACKBONE::phi3p5_mini",
+    "model": "microsoft/Phi-3.5-mini-instruct"
+  }
+]

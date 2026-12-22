@@ -35,11 +35,13 @@ class OpenAILLM:
         log_dir: str = "llm_logs",
         stream: bool = False,
         max_workers: int = 8,  # 新增：线程池并发度
+        lang: str = "en",      # "en" (Baseline) | "vi" (Vietnamese QA prompt)
     ):
         self.default_model = model
         self.temperature = float(temperature)
         self.max_tokens = int(max_tokens)
         self.stream = bool(stream)
+        self.lang = (lang or "en").strip().lower()
 
         self._clients: List[Any] = []
         self._client = None
@@ -341,6 +343,89 @@ class OpenAILLM:
         bad = {"no answer", "none", "null", "n/a", "unknown"}
         return t.lower() in bad
 
+    def _build_qa_prompts(
+        self,
+        agent_role: str,
+        agent_prompt: str,
+        question: str,
+        context: str,
+        max_answer_words: int,
+        is_async: bool = False,
+    ):
+        if self.lang == "vi":
+            system_prompt = (
+                "Bạn là một tác tử hỏi đáp (QA) tiếng Việt chính xác.\n"
+                f"Vai trò của bạn: {agent_role}.\n"
+                f"Cách tư duy của bạn: {agent_prompt}\n"
+                "Cho ngữ cảnh và câu hỏi, chỉ trả về DUY NHẤT một đối tượng JSON:\n"
+                '{"answer": "<câu trả lời ngắn gọn chính xác>"}\n'
+                "Quy tắc BẮT BUỘC:\n"
+                f"1. Trả lời bằng thực thể hoặc cụm từ ngắn gọn chính xác nhất trích từ ngữ cảnh (tối đa {max_answer_words} từ).\n"
+                "2. Nếu câu hỏi là câu hỏi đúng/sai (ví dụ: '... phải không?', 'Có phải ... không?'), chỉ trả lời đúng một từ: \"đúng\" hoặc \"không\".\n"
+                "3. KHÔNG giải thích, KHÔNG viết câu dài dòng thừa chữ, KHÔNG trả về rỗng hay 'No answer'/'không rõ'.\n"
+                "4. Luôn giữ đúng dấu tiếng Việt và chỉ xuất đúng 1 JSON có khóa 'answer'."
+            )
+            user_prompt = (
+                f"NGỮ CẢNH:\n{context}\n\n"
+                f"CÂU HỎI:\n{question}\n\n"
+                "Chỉ trả về DUY NHẤT một đối tượng JSON dạng {\"answer\": \"<câu trả lời ngắn>\"}."
+            )
+            return system_prompt, user_prompt
+
+        if is_async:
+            system_prompt = (
+                "You are a QA agent."
+                f"Your role is: {agent_role}."
+                f"Your way of thinking and acting is as follows: {agent_prompt}."
+                " Given a question and context, output ONLY one JSON object:\n"
+                '{"answer": "<short factual answer>"}\n'
+                "- The answer must be a short factual string (yes/no or a name/date/number from context).\n"
+                "- NEVER explain. NEVER return empty. No sentences or verbs."
+                f"- Keep the answer ≤ {max_answer_words} words.\n"
+                "Here are the rules you must **STRICTLY** follow:"
+                "1. Always return the answer as the SHORTEST exact entity only. The answer is always within 10 words, and usually within 5 words."
+                "2. If the question is yes/no, respond strictly with yes or no only."
+                "3. For year ranges, never use hyphens; instead, use “from XXXX to YYYY” or “XXXX until YYYY”."
+                "4. Do not output sentences, explanations, or phrases with verbs; the answer must be a single entity expression only."
+                "5. One way or another, you must return your best guess, and the final answer must be one JSON object {\"answer\": \"<short factual answer>\"}."
+                "6. You MUST NOT output any of: unknown, N/A, none, null, or placeholders. If uncertain, choose the single best-supported entity from the context."
+            )
+            user_prompt = (
+                "Please act as Role A and answer the question based on the context."
+                f"CONTEXT:\n{context}\n\n"
+                f"QUESTION:\n{question}\n\n"
+                "Return ONLY one JSON object with the key 'answer'."
+                "You must output an answer no less than one word, never return empty, unknown, N/A, none, null or <invalid_placeholder>."
+                "Do NOT output unknown/N/A/none/null or any placeholder; if uncertain, pick the best-supported entity from the context."
+            )
+        else:
+            system_prompt = (
+                "You are a QA agent."
+                f"Your role is: {agent_role}."
+                f"Your way of thinking and acting is as follows: {agent_prompt}."
+                " Given a question and context, output ONLY one JSON object:\n"
+                '{"answer": "<short factual answer>"}\n'
+                "- The answer must be a short factual string (yes/no or a name/date/number from context).\n"
+                "- NEVER explain. NEVER return empty. No sentences or verbs."
+                f"- Keep the answer ≤ {max_answer_words} words.\n"
+                "Here are the rules you must **STRICTLY** follow:"
+                "1. Always return the answer as the SHORTEST exact entity only. The answer is always within 10 words, and usually within 5 words."
+                "2. If the question is yes/no, respond strictly with yes or no only."
+                "3. For year ranges, never use hyphens; instead, use “from XXXX to YYYY” or “XXXX until YYYY”."
+                "4. Do not output sentences, explanations, or phrases with verbs; the answer must be a single entity expression only."
+                "5. One way or another, you must return your best guess, and the final answer must be one JSON object {\"answer\": \"<short factual answer>\"}."
+                "6. You must output an answer no less than one word, never return empty. That means you can't output empty spaces or punctuation only."
+            )
+            user_prompt = (
+                "Please act as Role A and answer the question based on the context."
+                f"CONTEXT:\n{context}\n\n"
+                f"QUESTION:\n{question}\n\n"
+                "Return ONLY one JSON object with the key 'answer'."
+                "You must output an answer no less than one word, never return empty, unknown, N/A, none, null or <invalid_placeholder>."
+                "If you want to output an answer with no semantics, that's not allowed. Try your best to give a meaningful answer."
+            )
+        return system_prompt, user_prompt
+
     # ---------- 训练入口：返回短答案（同步，带重试） ----------
     def answer(
         self,
@@ -361,32 +446,8 @@ class OpenAILLM:
             raise RuntimeError("Together client not available (no key or import failure).")
 
         model = self.agent_models.get(agent_id, self.default_model)
-
-        system_prompt = (
-            "You are a QA agent."
-            f"Your role is: {agent_role}."
-            f"Your way of thinking and acting is as follows: {agent_prompt}."
-            " Given a question and context, output ONLY one JSON object:\n"
-            '{"answer": "<short factual answer>"}\n'
-            "- The answer must be a short factual string (yes/no or a name/date/number from context).\n"
-            "- NEVER explain. NEVER return empty. No sentences or verbs."
-            f"- Keep the answer ≤ {max_answer_words} words.\n"
-            "Here are the rules you must **STRICTLY** follow:"
-            "1. Always return the answer as the SHORTEST exact entity only. The answer is always within 10 words, and usually within 5 words."
-            "2. If the question is yes/no, respond strictly with yes or no only."
-            "3. For year ranges, never use hyphens; instead, use “from XXXX to YYYY” or “XXXX until YYYY”."
-            "4. Do not output sentences, explanations, or phrases with verbs; the answer must be a single entity expression only."
-            "5. One way or another, you must return your best guess, and the final answer must be one JSON object {\"answer\": \"<short factual answer>\"}."
-            "6. You must output an answer no less than one word, never return empty. That means you can't output empty spaces or punctuation only."
-        )
-
-        user_prompt = (
-            "Please act as Role A and answer the question based on the context."
-            f"CONTEXT:\n{context}\n\n"
-            f"QUESTION:\n{question}\n\n"
-            "Return ONLY one JSON object with the key 'answer'."
-            "You must output an answer no less than one word, never return empty, unknown, N/A, none, null or <invalid_placeholder>."
-            "If you want to output an answer with no semantics, that's not allowed. Try your best to give a meaningful answer."
+        system_prompt, user_prompt = self._build_qa_prompts(
+            agent_role, agent_prompt, question, context, max_answer_words, is_async=False
         )
 
         max_attempts = 1
@@ -458,33 +519,8 @@ class OpenAILLM:
             raise RuntimeError("Together client not available (no key or import failure).")
 
         model = self.agent_models.get(agent_id, self.default_model)
-
-        system_prompt = (
-            "You are a QA agent."
-            f"Your role is: {agent_role}."
-            f"Your way of thinking and acting is as follows: {agent_prompt}."
-            " Given a question and context, output ONLY one JSON object:\n"
-            '{"answer": "<short factual answer>"}\n'
-            "- The answer must be a short factual string (yes/no or a name/date/number from context).\n"
-            "- NEVER explain. NEVER return empty. No sentences or verbs."
-            f"- Keep the answer ≤ {max_answer_words} words.\n"
-            "Here are the rules you must **STRICTLY** follow:"
-            "1. Always return the answer as the SHORTEST exact entity only. The answer is always within 10 words, and usually within 5 words."
-            "2. If the question is yes/no, respond strictly with yes or no only."
-            "3. For year ranges, never use hyphens; instead, use “from XXXX to YYYY” or “XXXX until YYYY”."
-            "4. Do not output sentences, explanations, or phrases with verbs; the answer must be a single entity expression only."
-            "5. One way or another, you must return your best guess, and the final answer must be one JSON object {\"answer\": \"<short factual answer>\"}."
-            "6. You MUST NOT output any of: unknown, N/A, none, null, or placeholders. If uncertain, choose the single best-supported entity from the context."
-        )
-
-        user_prompt = (
-            "Please act as Role A and answer the question based on the context."
-            f"CONTEXT:\n{context}\n\n"
-            f"QUESTION:\n{question}\n\n"
-            "Return ONLY one JSON object with the key 'answer'."
-            "You must output an answer no less than one word, never return empty, unknown, N/A, none, null or <invalid_placeholder>."
-            # "If you want to output an answer with no semantics, that's not allowed. Try your best to give a meaningful answer."
-            "Do NOT output unknown/N/A/none/null or any placeholder; if uncertain, pick the best-supported entity from the context."
+        system_prompt, user_prompt = self._build_qa_prompts(
+            agent_role, agent_prompt, question, context, max_answer_words, is_async=True
         )
 
         max_attempts = 1

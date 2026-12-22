@@ -36,8 +36,10 @@ def _materialize(ds_obj):
 # ----------------- Single-sample graph construction (synchronous) -----------------
 def _build_one_sample(sample, args, nlp, embedder, agents, preextracted=None, replica_idx=None):
     """Returns (graph_json, hetero_data)"""
+    kg_mode = str(getattr(args, "kg_mode", "llm") or "llm").strip().lower()
+    use_llm_flag = (kg_mode != "zero_llm") and bool(getattr(args, "use_llm", 1))
     llm_connector = AgentLLMConnector(
-        use_llm=bool(getattr(args, "use_llm", 1)),
+        use_llm=use_llm_flag,
         temperature=float(getattr(args, "llm_temp", 0.0)),
         max_tokens=int(getattr(args, "llm_max_tokens", 400)),
     )
@@ -49,13 +51,30 @@ def _build_one_sample(sample, args, nlp, embedder, agents, preextracted=None, re
         preextracted=preextracted,
         max_agent_workers=int(getattr(args, "max_agent_workers", 12)),
         replica_idx=replica_idx,
+        kg_mode=kg_mode,
+        fix_kg_llm=bool(getattr(args, "fix_kg_llm", 0)),
+        bidirectional_rel=bool(getattr(args, "bidirectional_rel", 0)),
+        sem_qref=bool(getattr(args, "sem_qref", 0)),
     )
     if g is None:
         return None, None
     g.setdefault("meta", {})["use_llm"] = bool(llm_connector.use_llm)
+    g["meta"]["kg_mode"] = kg_mode
 
-    emb_map = embed_nodes(embedder if getattr(args, "embed", 1) else None, g, dim_hash=getattr(args, "hash_dim", 256))
-    hetero = to_hetero(g, emb_map)
+    embed_mode = str(getattr(args, "embed_mode", "id_only") or "id_only")
+    include_struct = bool(getattr(args, "include_struct_feat", 0))
+    bidir_rel = bool(getattr(args, "bidirectional_rel", 0))
+    emb_map = embed_nodes(
+        embedder if getattr(args, "embed", 1) else None,
+        g,
+        dim_hash=getattr(args, "hash_dim", 256),
+        embed_mode=embed_mode,
+    )
+    hetero = to_hetero(
+        g, emb_map,
+        include_struct_feat=include_struct,
+        add_bidirectional_rel=bidir_rel,
+    )
     return g, hetero
 
 
@@ -65,23 +84,31 @@ def process_dataset_parallel(ds, args, nlp, embedder, agents, max_workers: int =
     Parallel version: use a thread pool to build graphs concurrently.
     When `spacy_cache` is supplied (from GPU pre-extraction), spaCy is bypassed entirely.
     Each sample pins its 24 agent calls to a single DP replica (`replica_idx=idx`) for max prefix-cache hits.
+    In `kg_mode == "zero_llm"`, runs with `max_workers=1` so the shared GPU embedder is thread-safe and fast.
     """
     os.makedirs(args.out_json, exist_ok=True)
     graphs = []  # store (exid, data_obj) pairs
     kept = 0
 
+    kg_mode = str(getattr(args, "kg_mode", "llm") or "llm").strip().lower()
+    if kg_mode == "zero_llm":
+        max_workers = 1
+
     n_total = len(ds)
     limit = getattr(args, "limit", None)
     if (not limit) or (limit <= 0) or (limit > n_total):
         limit = n_total
-    print(f"[AutoLimit] dataset size = {n_total}, using limit = {limit}")
+    print(f"[AutoLimit] dataset size = {n_total}, using limit = {limit}, kg_mode = {kg_mode}")
 
     subset = _take_first_n(ds, limit)
     samples = _materialize(subset)
 
+    embed_mode = str(getattr(args, "embed_mode", "id_only") or "id_only")
+    include_struct = bool(getattr(args, "include_struct_feat", 0))
+    bidir_rel = bool(getattr(args, "bidirectional_rel", 0))
+
     def worker(idx, sample):
         exid_raw = str(sample.get("id", "")).strip()
-        # print(exid_raw)
         try:
             exid = int(exid_raw)
         except Exception:
@@ -90,14 +117,25 @@ def process_dataset_parallel(ds, args, nlp, embedder, agents, max_workers: int =
         seq = f"{exid:06d}"
         existing_path = os.path.join(args.out_json, f"{seq}_{md5(q_norm)}.graph.json")
         overwrite = bool(getattr(args, "overwrite", 0))
-        want_llm = bool(getattr(args, "use_llm", 1))
+        want_llm = (kg_mode != "zero_llm") and bool(getattr(args, "use_llm", 1))
         if (not overwrite) and q_norm and os.path.isfile(existing_path):
             with open(existing_path, "r", encoding="utf-8") as rf:
                 g = json.load(rf)
-            prev_llm = g.get("meta", {}).get("use_llm", None)
-            if (not want_llm) or (prev_llm is True):
-                emb_map = embed_nodes(embedder if getattr(args, "embed", 1) else None, g, dim_hash=getattr(args, "hash_dim", 256))
-                data_obj = to_hetero(g, emb_map)
+            prev_meta = g.get("meta", {})
+            prev_llm = prev_meta.get("use_llm", None)
+            prev_mode = prev_meta.get("kg_mode", "llm")
+            if (prev_mode == kg_mode) and ((not want_llm) or (prev_llm is True)):
+                emb_map = embed_nodes(
+                    embedder if getattr(args, "embed", 1) else None,
+                    g,
+                    dim_hash=getattr(args, "hash_dim", 256),
+                    embed_mode=embed_mode,
+                )
+                data_obj = to_hetero(
+                    g, emb_map,
+                    include_struct_feat=include_struct,
+                    add_bidirectional_rel=bidir_rel,
+                )
                 return idx, exid, g, data_obj
         preextracted = None
         if spacy_cache is not None:

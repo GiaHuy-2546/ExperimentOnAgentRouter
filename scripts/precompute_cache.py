@@ -53,6 +53,9 @@ def parse_args():
     p.add_argument("--chunk_samples", type=int, default=32,
                    help="Batch jobs across N samples at once to saturate DP=2 / micro-batching")
     p.add_argument("--retry_bad", action="store_true", help="Re-query cached entries whose answer is empty or 'No answer'")
+    p.add_argument("--lang", type=str, choices=["en", "vi"], default="en", help="Prompt language")
+    p.add_argument("--max_context_chars", type=int, default=3500, help="Context truncation limit in chars")
+    p.add_argument("--max_answer_words", type=int, default=20, help="Max words in extracted answer")
     return p.parse_args()
 
 
@@ -81,6 +84,7 @@ async def main_async(args):
         max_tokens=args.llm_max_tokens,
         log_dir=os.path.join(args.out_dir, "llm_logs"),
         max_workers=args.concurrency,
+        lang=args.lang,
     )
     if not llm.available():
         raise RuntimeError("LLM client not available. Set OPENAI_BASE_URL (for vLLM), TOGETHER_API_KEY, or OPENAI_API_KEY.")
@@ -105,7 +109,7 @@ async def main_async(args):
             if not gpath:
                 continue
             gjson = read_json(gpath)
-            ctx = truncate(gjson.get("context", ""))
+            ctx = truncate(gjson.get("context", ""), max_chars=int(args.max_context_chars))
 
             agent_names = [str(x) for x in (getattr(data, "agent_names", []) or [])]
             if not agent_names:
@@ -131,7 +135,7 @@ async def main_async(args):
                         "context": ctx,
                         "entity_block": ent_block,
                         "relation_block": rel_block,
-                        "max_answer_words": 20,
+                        "max_answer_words": int(args.max_answer_words),
                     },
                 })
 

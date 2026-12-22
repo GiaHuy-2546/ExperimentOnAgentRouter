@@ -29,7 +29,10 @@ except ImportError:
     _spec.loader.exec_module(_tu)
     canon_for_match, exact_match, f1_score = _tu.canon_for_match, _tu.exact_match, _tu.f1_score
 
-INVALID_ANSWERS = {"", "no answer", "unanswerable"}
+INVALID_ANSWERS = {
+    "", "no answer", "unanswerable", "none", "null", "n/a", "unknown",
+    "không có câu trả lời", "không xác định", "không thể trả lời",
+}
 
 
 def load_graphs_any(pt_path: str = "", json_dir: str = "") -> List[Any]:
@@ -66,17 +69,20 @@ def parse_agent_id(agent_id: str) -> Tuple[str, str]:
 
 def load_cache(cache_path: str) -> Dict[str, str]:
     cache: Dict[str, str] = {}
-    with open(cache_path, "r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                rec = json.loads(line)
-                key = f"{rec['qid_md5']}::{rec['agent_id']}"
-                cache[key] = str(rec.get("answer", ""))
-            except Exception:
-                continue
+    for cp in [p.strip() for p in str(cache_path or "").split(",") if p.strip()]:
+        if not os.path.exists(cp):
+            continue
+        with open(cp, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                    key = f"{rec['qid_md5']}::{rec['agent_id']}"
+                    cache[key] = str(rec.get("answer", ""))
+                except Exception:
+                    continue
     return cache
 
 

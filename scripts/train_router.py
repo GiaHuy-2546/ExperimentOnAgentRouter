@@ -3,114 +3,37 @@ import sys, os, yaml
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 # --------------------------------
 
-import os, re, json, time, glob, argparse, math, random, asyncio
-from typing import Dict, Any, List, Tuple, Optional
+import argparse, json, random, time
+from typing import Dict, Any, List, Optional
 
 import numpy as np
 import torch
-import torch.nn as nn
-import torch.nn.functional as F
 
-from tqdm import tqdm
-
-from collections import defaultdict, Counter
-
-import threading
-
-from torch_geometric.data import HeteroData
-
-# Optional Together presence check (not required when using OpenAI-compatible/vLLM endpoint)
-try:
-    from together import Together as _Check  # noqa: F401
-except ImportError:
-    _Check = None
-
-from agentrouter_train import OpenAILLM
-from agentrouter_train import RouterGNN
-from agentrouter_train import load_pyg, find_json_by_question, read_json, truncate, subgraph_blocks
-from agentrouter_train import canon_for_match, exact_match, f1_score
-
-from AgentTrainer import Trainer  
+from agentrouter_train import build_router_model
+from AgentTrainer import Trainer, load_pyg_multi
 
 
-# -----------------------
-# Helpers: KL to target, type supervision CE, specialization regularizers
-# -----------------------
-def kl_to_target_dist(logits: torch.Tensor, target_dist: torch.Tensor) -> torch.Tensor:
-    """
-    logits: [A]
-    target_dist: [A] (sum=1)
-    Return KL( target || softmax(logits) )
-    """
-    logp = F.log_softmax(logits, dim=-1)
-    tgt = target_dist / (target_dist.sum() + 1e-9)
-    return F.kl_div(logp, tgt, reduction="sum")
-
-
-def task_supervised_ce(task_logits: torch.Tensor, qtype_id: Optional[int], label_smoothing: float = 0.05):
-    """
-    Supervise task_head with qtype_id when provided; otherwise return 0.
-    """
-    if qtype_id is None or qtype_id < 0:
-        return task_logits.new_tensor(0.0)
-    target = torch.tensor([int(qtype_id)], device=task_logits.device, dtype=torch.long)
-    return F.cross_entropy(task_logits.unsqueeze(0), target, label_smoothing=label_smoothing)
-
-
-def skill_regularizers(model: RouterGNN, l1: float = 2e-4, orth: float = 1e-4) -> torch.Tensor:
-    """
-    Regularize agent×type and backbone×type raw skill matrices:
-      - L1 sparsity
-      - Row-wise orthogonality (reduce correlation)
-    """
-    if not (hasattr(model, "_agent_task_skill_raw") and hasattr(model, "_bb_task_skill_raw")):
-        return torch.tensor(0.0, device="cpu")
-
-    S_agent_raw = model._agent_task_skill_raw
-    S_bb_raw = model._bb_task_skill_raw
-    device = S_agent_raw.device
-    reg = torch.zeros((), device=device)
-
-    # L1 sparsity
-    reg = reg + l1 * (S_agent_raw.abs().sum() + S_bb_raw.abs().sum())
-
-    # Row orthogonality penalty
-    def _orth(mat: torch.Tensor) -> torch.Tensor:
-        eps = 1e-6
-        S = torch.relu(mat)
-        S_norm = S / (S.norm(dim=1, keepdim=True) + eps)
-        G = torch.matmul(S_norm, S_norm.t())
-        I = torch.eye(G.size(0), device=G.device)
-        return ((G - I) ** 2).mean()
-
-    reg = reg + orth * (_orth(S_agent_raw) + _orth(S_bb_raw))
-    return reg
-
-# -----------------------
-# CLI
-# -----------------------
 def parse_args():
     parser = argparse.ArgumentParser()
-
-    # config
     parser.add_argument("--config", type=str, default="", help="YAML config file")
 
-    # dataset paths
+    # dataset paths (supports comma-separated multi-dataset paths for Joint EN / Bilingual H7)
     parser.add_argument("--pt_path", type=str, default="data/2wiki_train_pyg.pt")
     parser.add_argument("--json_dir", type=str, default="data/2wiki_train_json")
     parser.add_argument("--out_dir", type=str, default="runs/2wiki")
     parser.add_argument("--epochs", type=int, default=20)
 
-    # optional val/test
     parser.add_argument("--val_pt_path", type=str, default="data/2wiki_val_pyg.pt")
     parser.add_argument("--val_json_dir", type=str, default="data/2wiki_val_json")
     parser.add_argument("--test_pt_path", type=str, default="data/2wiki_test_pyg.pt")
     parser.add_argument("--test_json_dir", type=str, default="data/2wiki_test_json")
 
     # training hparams
-    parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducible training")
-    parser.add_argument("--cache_path", type=str, default="", help="Optional shared agent_answers_cache.jsonl path")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--cache_path", type=str, default="", help="Shared agent_answers_cache.jsonl (comma-separated ok)")
     parser.add_argument("--lr", type=float, default=1e-4)
+    parser.add_argument("--weight_decay", type=float, default=1e-4)
+    parser.add_argument("--dropout", type=float, default=0.2)
     parser.add_argument("--layers", type=int, default=2)
     parser.add_argument("--hid_dim", type=int, default=128)
     parser.add_argument("--cpu", action="store_true")
@@ -124,76 +47,93 @@ def parse_args():
     parser.add_argument("--llm_max_tokens", type=int, default=3000)
     parser.add_argument("--llm_delay", type=float, default=0.3)
     parser.add_argument("--agents_cfg", type=str, default="prompts/roles.json")
-
-    # concurrency
+    parser.add_argument("--lang", type=str, choices=["en", "vi"], default="en")
     parser.add_argument("--llm_workers_train", type=int, default=8)
 
     # target distribution
     parser.add_argument("--target_tau", type=float, default=0.25)
     parser.add_argument("--label_smooth", type=float, default=1e-3)
 
-    # entropy regs
-    parser.add_argument("--entropy_reg", type=float, default=0.001)
-    parser.add_argument("--backbone_entropy", type=float, default=0.02,
-                        help="Encourage high entropy over backbone masses to avoid routing collapse to a single backbone")
-    parser.add_argument("--bb_role_entropy", type=float, default=0.1,
-                        help="(reserved) Encourage high entropy among roles within the same backbone")
+    # Phase 2 architecture & optimization flags (all default to exact Baseline behavior!)
+    parser.add_argument("--arch", type=str, choices=["router_gnn", "query_mlp", "bipartite_gnn"], default="router_gnn")
+    parser.add_argument("--use_struct_feat", type=int, default=0, help="1=fuse entity structural metadata (H1)")
+    parser.add_argument("--factorized", type=int, default=0, help="1=Factorized Backbone x Strategy scoring (H2)")
+    parser.add_argument("--online_type", type=int, default=0, help="1=Online Question-Type Auxiliary Head (H2)")
+    parser.add_argument("--learnable_temp", type=int, default=0, help="1=Learnable logit scale replacing z-norm (H2)")
+    parser.add_argument("--use_residual", type=int, default=0, help="1=Residual + LayerNorm around HGTConv (H2)")
 
-    # eval top-k
-    parser.add_argument("--topk_eval", type=int, default=24,
-                        help="Use top-k agents (by prob) to aggregate answers during validation/test (paper default: 24)")
+    parser.add_argument("--kl_reduction", type=str, choices=["batchmean", "sum"], default="batchmean",
+                        help="'batchmean'=Baseline (divides by 24); 'sum'=exact KL (H2)")
+    parser.add_argument("--disagreement_weight", type=int, default=0,
+                        help="1=weight KL by per-question F1 spread & skip zero-variance samples (H2)")
+    parser.add_argument("--grad_accum", type=int, default=1, help="Gradient accumulation steps (H2: 8)")
+    parser.add_argument("--cosine_lr", type=int, default=0, help="1=CosineAnnealingLR schedule (H2)")
+    parser.add_argument("--val_metric", type=str, choices=["vote_f1", "expected_f1"], default="vote_f1",
+                        help="Checkpoint selection metric: 'vote_f1' (Baseline) or smooth 'expected_f1' (H2)")
 
-    parser.add_argument(
-                        "--dataset",
-                        type=str,
-                        choices=["hotpotqa", "2wiki", "newsqa", "triviaqa"],
-                        default=None,
-                        help="Select dataset to load type vocab from prompts/{dataset}.json; if None, use DEFAULT_TYPE_VOCAB.")
-    # checkpoint
-    parser.add_argument("--resume", type=str, default="",
-                        help="Path to checkpoint to resume or evaluate")
+    # Regularizers & cost-aware routing (Pillar 3)
+    parser.add_argument("--entropy_reg", type=float, default=0.0)
+    parser.add_argument("--backbone_entropy", type=float, default=0.0,
+                        help="Weight encouraging cross-backbone probability diversity (e.g. 0.05)")
+    parser.add_argument("--bb_role_entropy", type=float, default=0.0)
+    parser.add_argument("--lambda_type_ce", type=float, default=0.0,
+                        help="Weight for online question-type CE supervision (e.g. 0.25)")
+    parser.add_argument("--lambda_cost", type=float, default=0.0,
+                        help="Cost-aware latency penalty weight (Pillar 3, e.g. 0.08)")
+    parser.add_argument("--backbone_costs", type=str, default="",
+                        help="Measured backbone latencies e.g. qwen2p5_3b:6.6,llama3p2_3b:7.9,phi3p5_mini:16.4,gemma2_2b:47.8")
 
-    # eval control
+    # Pillar 3 & 4 inference controls: Diversity-Aware Selection, Adaptive Top-p, Filtered Hybrid MBR
+    parser.add_argument("--topk_eval", type=int, default=24)
+    parser.add_argument("--diversity_alpha", type=float, default=0.0,
+                        help="Soft cross-backbone diversity decay during Top-K / Adaptive selection (e.g. 0.4)")
+    parser.add_argument("--cost_beta", type=float, default=0.0,
+                        help="Optional inference-time cost preference exponent")
+    parser.add_argument("--agg_mode", type=str, choices=["exact", "mbr_f1", "mbr_hybrid"], default="exact",
+                        help="'exact'=Baseline vote; 'mbr_f1'=Expected-F1 MBR; 'mbr_hybrid'=F1+Semantic MBR")
+    parser.add_argument("--mbr_embed_model", type=str, default="intfloat/multilingual-e5-base")
+    parser.add_argument("--mbr_beta", type=float, default=0.30, help="Semantic similarity weight in mbr_hybrid")
+    parser.add_argument("--mbr_exact_bonus", type=float, default=0.12)
+    parser.add_argument("--mbr_len_penalty", type=float, default=0.02)
+
+    parser.add_argument("--adaptive_pareto", type=int, default=0,
+                        help="1=run Adaptive Top-p Pareto sweep in --eval_only")
+    parser.add_argument("--adaptive_k_min", type=int, default=1)
+    parser.add_argument("--adaptive_k_max", type=int, default=12)
+    parser.add_argument("--graph_llm_calls", type=int, default=0,
+                        help="Number of LLM calls used to build graph (0 for KG-ZeroLLM, 24 for KG-LLM-24)")
+    parser.add_argument("--pred_top_p", type=float, default=0.50,
+                        help="Adaptive top_p operating point for saving per-example error analysis predictions")
+    parser.add_argument("--eval_no_qtype", type=int, default=0,
+                        help="1=strip question_type during eval to verify zero oracle reliance")
+
+    # Dataset name (supports multi-dataset like hotpotqa+newsqa, vimqa, viquad)
+    parser.add_argument("--dataset", type=str, default=None)
+    parser.add_argument("--resume", type=str, default="")
+
+    # Eval control
     parser.add_argument("--eval_allow_llm", type=int, default=1)
-    parser.add_argument("--eval_only", action="store_true",
-                        help="Only load checkpoint and run evaluation (skip training)")
-    parser.add_argument("--eval_split", type=str, choices=["val", "test", "both"], default="test",
-                        help="Which split(s) to evaluate when --eval_only is set")
+    parser.add_argument("--eval_only", action="store_true")
+    parser.add_argument("--eval_split", type=str, choices=["val", "test", "both"], default="test")
 
-    # ===== type supervision / specialization / instance norm =====
-    parser.add_argument("--lambda_type_ce", type=float, default=0.3,
-                        help="weight for supervised CE on question type")
-    parser.add_argument("--lambda_skill_l1", type=float, default=2e-4,
-                        help="L1 sparsity on agent/backbone type-skill matrices")
-    parser.add_argument("--lambda_skill_orth", type=float, default=1e-4,
-                        help="row-orthogonality regularizer on type-skill matrices")
-    parser.add_argument("--type_label_smoothing", type=float, default=0.05,
-                        help="label smoothing for question-type CE")
-    parser.add_argument("--use_instance_norm", type=int, default=1,
-                        help="z-score logits per-example before softmax in RouterGNN")
-
-    # ===== verbosity & debug =====
-    parser.add_argument("--verbose", type=int, default=1,
-                        help="1=print rich debug periodically; 0=silent")
-    parser.add_argument("--debug_every", type=int, default=50,
-                        help="print debug info every N training steps")
-    parser.add_argument("--debug_every_eval", type=int, default=100,
-                        help="print debug info every N eval samples")
-    parser.add_argument("--log_p_task_topk", type=int, default=5,
-                        help="top-k type probs to print from p_task")
-    parser.add_argument("--log_agents_topk", type=int, default=5,
-                        help="top-k agents to print by prob")
+    # Legacy flags kept for compatibility
+    parser.add_argument("--lambda_skill_l1", type=float, default=2e-4)
+    parser.add_argument("--lambda_skill_orth", type=float, default=1e-4)
+    parser.add_argument("--type_label_smoothing", type=float, default=0.05)
+    parser.add_argument("--use_instance_norm", type=int, default=1)
+    parser.add_argument("--verbose", type=int, default=1)
+    parser.add_argument("--debug_every", type=int, default=50)
+    parser.add_argument("--debug_every_eval", type=int, default=100)
+    parser.add_argument("--log_p_task_topk", type=int, default=5)
+    parser.add_argument("--log_agents_topk", type=int, default=5)
 
     args = parser.parse_args()
-
-    # YAML config override (cmdline has priority)
     if args.config and os.path.exists(args.config):
         with open(args.config, "r", encoding="utf-8") as f:
             yaml_cfg = yaml.safe_load(f)
         for k, v in yaml_cfg.items():
             if hasattr(args, k) and getattr(args, k) == parser.get_default(k):
                 setattr(args, k, v)
-
     return args
 
 
@@ -219,31 +159,28 @@ def _load_ckpt_into_trainer(trainer: Trainer, ckpt_path: str):
     if not (ckpt_path and os.path.exists(ckpt_path)):
         raise FileNotFoundError(f"Checkpoint not found: {ckpt_path}")
     ckpt = _torch_load_compat(ckpt_path)
-    print(f"[eval_only] loading checkpoint from: {ckpt_path}")
+    print(f"[ckpt] loading checkpoint from: {ckpt_path}")
 
-    if "metadata" in ckpt:
+    if "model_cfg" in ckpt:
+        cfg = dict(ckpt["model_cfg"])
+        trainer.model_cfg = cfg
+        trainer.metadata = cfg.get("metadata", trainer.metadata)
+        trainer.allowed_edge_types = set(trainer.metadata[1])
+        trainer.model = build_router_model(**cfg).to(trainer.device)
+        print(f"[ckpt] rebuilt model from saved model_cfg: arch={cfg.get('arch')}")
+    elif "metadata" in ckpt:
         trainer.metadata = ckpt["metadata"]
-        in_dim = int(trainer.graphs[0]["question"].x.size(-1))
-        trainer.model = RouterGNN(
-            in_dim=in_dim,
-            hid_dim=trainer.args.hid_dim,
-            num_layers=trainer.args.layers,
-            metadata=trainer.metadata,
-            bb_vocab=trainer.bb_vocab,
-            role_vocab=trainer.role_vocab,
-            type_label_smoothing=trainer.args.type_label_smoothing,
-            use_instance_norm=bool(trainer.args.use_instance_norm),
-            dataset_name=trainer.args.dataset,
-        ).to(trainer.device)
-        print("[eval_only] model rebuilt with ckpt metadata")
-        if hasattr(trainer.model, "_type_vocab_list"):
-            print(f"[TypeVocab] {len(trainer.model._type_vocab_list)} classes: {trainer.model._type_vocab_list}")
+        trainer.allowed_edge_types = set(trainer.metadata[1])
+        cfg = dict(trainer.model_cfg)
+        cfg["metadata"] = trainer.metadata
+        trainer.model = build_router_model(**cfg).to(trainer.device)
+        print("[ckpt] rebuilt model with ckpt metadata")
 
     state = ckpt["model"]
     if any(k.startswith("module.") for k in state.keys()):
         state = {k.replace("module.", ""): v for k, v in state.items()}
     missing, unexpected = trainer.model.load_state_dict(state, strict=False)
-    print("[eval_only] load_state_dict -> missing:", missing, "unexpected:", unexpected)
+    print("[ckpt] load_state_dict -> missing:", missing, "unexpected:", unexpected)
 
 
 def main():
@@ -252,171 +189,153 @@ def main():
     print(f"[Seed] Fixed random seed = {args.seed}")
     os.makedirs(args.out_dir, exist_ok=True)
 
-    # Build Trainer (loads train graphs)
     trainer = Trainer(args)
 
-    # Directly read val/test datasets
-    if not (args.val_pt_path and os.path.exists(args.val_pt_path)):
-        raise FileNotFoundError(f"val_pt_path not found: {args.val_pt_path}")
-    if not (args.test_pt_path and os.path.exists(args.test_pt_path)):
-        raise FileNotFoundError(f"test_pt_path not found: {args.test_pt_path}")
-    if not (args.val_json_dir and os.path.exists(args.val_json_dir)):
-        raise FileNotFoundError(f"val_json_dir not found: {args.val_json_dir}")
-    if not (args.test_json_dir and os.path.exists(args.test_json_dir)):
-        raise FileNotFoundError(f"test_json_dir not found: {args.test_json_dir}")
-
-    val_graphs  = load_pyg(args.val_pt_path)
-    test_graphs = load_pyg(args.test_pt_path)
-
-    print(f"[Datasets] train={len(trainer.graphs)} ({args.pt_path})")
-    print(f"[Datasets]  val ={len(val_graphs)}  ({args.val_pt_path})")
-    print(f"[Datasets]  test={len(test_graphs)} ({args.test_pt_path})")
-    print(f"[JSON dirs] train={args.json_dir} | val={args.val_json_dir} | test={args.test_json_dir}")
+    val_graphs = load_pyg_multi(args.val_pt_path)
+    test_graphs = load_pyg_multi(args.test_pt_path)
+    print(f"[Datasets] train={len(trainer.graphs)} | val={len(val_graphs)} | test={len(test_graphs)}")
 
     # ====================== EVAL ONLY ======================
-    # -------- Eval-only: single-pass top-1..top-24 sweep + per-agent metrics --------
     if args.eval_only:
         if not (args.resume and os.path.exists(args.resume)):
             raise FileNotFoundError(f"[eval_only] checkpoint not found: {args.resume}")
         _load_ckpt_into_trainer(trainer, args.resume)
 
         topk_results_path = os.path.join(args.out_dir, "eval_only_topk1_24_results.jsonl")
-        if os.path.exists(topk_results_path):
-            os.remove(topk_results_path)
+        pareto_results_path = os.path.join(args.out_dir, "eval_only_adaptive_pareto.jsonl")
+        pred_save_path = os.path.join(args.out_dir, "eval_only_test_predictions.jsonl")
+        for p in [topk_results_path, pareto_results_path]:
+            if os.path.exists(p):
+                os.remove(p)
 
-        print(f"[eval_only] Running single-pass top-k sweep (1..24) for split={args.eval_split}")
         ks = list(range(1, 25))
+        adaptive_ps = [0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 1.00] if bool(args.adaptive_pareto) else None
         allow_llm = bool(args.eval_allow_llm)
         t_eval0 = time.time()
 
         with open(topk_results_path, "a", encoding="utf-8") as f:
             if args.eval_split in ("val", "both"):
-                val_recs, _ = trainer.evaluate_topk_sweep(
-                    val_graphs, args.val_json_dir, ks=ks, split_name="val", allow_new_llm=allow_llm
+                val_recs, _, val_pareto = trainer.evaluate_topk_sweep(
+                    val_graphs, args.val_json_dir, ks=ks, split_name="val",
+                    allow_new_llm=allow_llm, adaptive_ps=adaptive_ps,
+                    graph_llm_calls=int(args.graph_llm_calls),
                 )
                 for rec in val_recs:
                     f.write(json.dumps(rec, ensure_ascii=False) + "\n")
                     if rec["topk"] in (1, 3, 5, 10, 24):
-                        print(f"[eval_only][val]  K={rec['topk']:2d} EM={rec['EM']:.4f} F1={rec['F1']:.4f}")
+                        print(f"[eval_only][val]  K={rec['topk']:2d} EM={rec['EM']:.4f} F1={rec['F1']:.4f} lat={rec['avg_latency_frac']:.2%}")
+                if val_pareto:
+                    with open(pareto_results_path, "a", encoding="utf-8") as pf:
+                        for pr in val_pareto:
+                            pf.write(json.dumps(pr, ensure_ascii=False) + "\n")
 
             if args.eval_split in ("test", "both"):
-                test_recs, per_agent_metrics = trainer.evaluate_topk_sweep(
-                    test_graphs, args.test_json_dir, ks=ks, split_name="test", allow_new_llm=allow_llm
+                test_recs, per_agent_metrics, test_pareto = trainer.evaluate_topk_sweep(
+                    test_graphs, args.test_json_dir, ks=ks, split_name="test",
+                    allow_new_llm=allow_llm, adaptive_ps=adaptive_ps,
+                    graph_llm_calls=int(args.graph_llm_calls),
+                    save_pred_path=pred_save_path,
+                    pred_top_p=float(args.pred_top_p),
                 )
                 for rec in test_recs:
                     f.write(json.dumps(rec, ensure_ascii=False) + "\n")
                     if rec["topk"] in (1, 3, 5, 10, 24):
-                        print(f"[eval_only][test] K={rec['topk']:2d} EM={rec['EM']:.4f} F1={rec['F1']:.4f}")
+                        print(f"[eval_only][test] K={rec['topk']:2d} EM={rec['EM']:.4f} F1={rec['F1']:.4f} lat={rec['avg_latency_frac']:.2%}")
+                f.write(json.dumps({"split": "test", "topk": "per_agent", "per_agent_metrics": per_agent_metrics}, ensure_ascii=False) + "\n")
 
-                rec_agents = {
-                    "split": "test",
-                    "topk": "per_agent",
-                    "per_agent_metrics": per_agent_metrics,
-                }
-                f.write(json.dumps(rec_agents, ensure_ascii=False) + "\n")
-                print(f"[eval_only][test] per-agent metrics written ({len(per_agent_metrics)} agents).")
+                if test_pareto:
+                    with open(pareto_results_path, "a", encoding="utf-8") as pf:
+                        for pr in test_pareto:
+                            pf.write(json.dumps(pr, ensure_ascii=False) + "\n")
+                            if pr["top_p"] in (0.30, 0.50, 0.70, 0.90):
+                                print(
+                                    f"[pareto][test] p={pr['top_p']:.2f} | EM={pr['EM']:.4f} F1={pr['F1']:.4f} "
+                                    f"| avg_k={pr['avg_k']:.2f} (bb={pr['avg_unique_bb']:.2f}) "
+                                    f"| lat={pr['avg_latency_frac']:.2%} | total_calls={pr['avg_total_llm_calls']:.1f}"
+                                )
 
         eval_pure_sec = time.time() - t_eval0
         tlog = os.environ.get("AGENTROUTER_TIMING_LOG", "").strip()
         if tlog:
             with open(tlog, "a", encoding="utf-8") as tf:
                 tf.write(json.dumps({"stage": "phase3_eval_only", "pure_sec": round(eval_pure_sec, 3)}) + "\n")
-        print(f"[eval_only] Sweep results written to: {topk_results_path} (pure={eval_pure_sec:.2f}s)")
+        print(f"[eval_only] Done in {eval_pure_sec:.2f}s -> {topk_results_path}")
         return
 
     # ====================== Train + Eval ======================
     ckpt_path = os.path.join(args.out_dir, "router.ckpt.pt")
-    ckpt = None
     start_ep = 1
+    best_val_score = -1.0
     best_val_f1 = -1.0
+    best_val_em = -1.0
     best_val_epoch = 0
-    best_val_em = -1.0  # 仅用于展示
 
     if getattr(args, "resume", "") and os.path.exists(args.resume):
+        _load_ckpt_into_trainer(trainer, args.resume)
         ckpt = _torch_load_compat(args.resume)
-        print(f"[resume] loading checkpoint from: {args.resume}")
-
-        if "metadata" in ckpt:
-            trainer.metadata = ckpt["metadata"]
-            in_dim = int(trainer.graphs[0]["question"].x.size(-1))
-            trainer.model = RouterGNN(
-                in_dim=in_dim,
-                hid_dim=args.hid_dim,
-                num_layers=args.layers,
-                metadata=trainer.metadata,
-                bb_vocab=trainer.bb_vocab,
-                role_vocab=trainer.role_vocab,
-                type_label_smoothing=args.type_label_smoothing,
-                use_instance_norm=bool(args.use_instance_norm),
-                dataset_name=args.dataset,
-            ).to(trainer.device)
-            print("[resume] model rebuilt with ckpt metadata")
-            if hasattr(trainer.model, "_type_vocab_list"):
-                print(f"[TypeVocab] {len(trainer.model._type_vocab_list)} classes: {trainer.model._type_vocab_list}")
-
-        state = ckpt["model"]
-        if any(k.startswith("module.") for k in state.keys()):
-            state = {k.replace("module.", ""): v for k, v in state.items()}
-        missing, unexpected = trainer.model.load_state_dict(state, strict=False)
-        print("[resume] load_state_dict -> missing:", missing, "unexpected:", unexpected)
-
         if "opt" in ckpt:
             try:
                 trainer.opt.load_state_dict(ckpt["opt"])
-                print("[resume] optimizer state restored")
             except Exception as e:
-                print("[resume] optimizer restore failed:", repr(e))
-
+                print("[resume] optimizer restore skipped:", repr(e))
         start_ep = int(ckpt.get("epoch", 0)) + 1
         best_val_f1 = float(ckpt.get("metrics", {}).get("val_F1", -1.0))
         best_val_em = float(ckpt.get("metrics", {}).get("val_EM", -1.0))
+        best_val_score = float(ckpt.get("metrics", {}).get("val_select_score", best_val_f1))
         best_val_epoch = int(ckpt.get("epoch", 0)) if best_val_f1 >= 0 else 0
-        print(f"[resume] start_ep={start_ep}, best_val_f1={best_val_f1:.3f} (epoch {best_val_epoch})")
 
-    # Train loop
+    metrics_path = os.path.join(args.out_dir, "epoch_train_log.jsonl")
+    if start_ep == 1 and os.path.exists(metrics_path):
+        os.remove(metrics_path)
+
     t_train0 = time.time()
     for ep in range(start_ep, args.epochs + 1):
         avg_loss, avg_em, avg_f1 = trainer.train(trainer.graphs, args.json_dir)
         val_em, val_f1 = trainer.evaluate(
             val_graphs, args.val_json_dir, split_name="val",
-            allow_new_llm=bool(args.eval_allow_llm)
+            allow_new_llm=bool(args.eval_allow_llm), write_logs=False,
         )
+        val_exp_f1 = float(trainer.last_expected_f1)
         test_em, test_f1 = trainer.evaluate(
             test_graphs, args.test_json_dir, split_name="test",
-            allow_new_llm=bool(args.eval_allow_llm)
+            allow_new_llm=bool(args.eval_allow_llm), write_logs=False,
         )
 
-        # 仅按 validation F1 保存；严格提升才覆盖；相等时保留更早期 ckpt
+        select_score = val_exp_f1 if args.val_metric == "expected_f1" else val_f1
         tag = ""
-        if val_f1 > best_val_f1 + 1e-12:
-            torch.save({
-                "model": trainer.model.state_dict(),
-                "opt": trainer.opt.state_dict(),
-                "args": vars(args),
-                "epoch": ep,
-                "metadata": trainer.metadata,
-                "metrics": {
-                    "train_loss": avg_loss,
-                    "train_EM": avg_em,
-                    "train_F1": avg_f1,
-                    "val_EM": val_em,
-                    "val_F1": val_f1,
-                    "test_EM": test_em,
-                    "test_F1": test_f1
-                }
-            }, ckpt_path)
+        if select_score > best_val_score + 1e-12:
+            torch.save(
+                {
+                    "model": trainer.model.state_dict(),
+                    "opt": trainer.opt.state_dict(),
+                    "args": vars(args),
+                    "model_cfg": trainer.model_cfg,
+                    "epoch": ep,
+                    "metadata": trainer.metadata,
+                    "metrics": {
+                        "train_loss": avg_loss,
+                        "train_EM": avg_em,
+                        "train_F1": avg_f1,
+                        "val_EM": val_em,
+                        "val_F1": val_f1,
+                        "val_exp_F1": val_exp_f1,
+                        "val_select_score": select_score,
+                        "test_EM": test_em,
+                        "test_F1": test_f1,
+                    },
+                },
+                ckpt_path,
+            )
+            best_val_score = select_score
             best_val_f1 = val_f1
             best_val_em = val_em
             best_val_epoch = ep
             tag = " [BEST]"
-        print(
-            f"[Ep {ep:02d}/{args.epochs}] "
-            f"loss={avg_loss:.4f} | Tr EM={avg_em:.3f} F1={avg_f1:.3f} | "
-            f"Val EM={val_em:.3f} F1={val_f1:.3f} | Test EM={test_em:.3f} F1={test_f1:.3f}{tag}"
-        )
 
-        # epoch log
-        metrics_path = os.path.join(args.out_dir, "epoch_train_log.jsonl")
+        print(
+            f"[Ep {ep:02d}/{args.epochs}] loss={avg_loss:.4f} | Tr F1={avg_f1:.3f} | "
+            f"Val F1={val_f1:.3f} (exp={val_exp_f1:.4f}) | Test EM={test_em:.3f} F1={test_f1:.3f}{tag}"
+        )
         rec = {
             "epoch": ep,
             "timestamp": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
@@ -425,19 +344,21 @@ def main():
             "train_F1": avg_f1,
             "val_EM": val_em,
             "val_F1": val_f1,
+            "val_exp_F1": val_exp_f1,
             "test_EM": test_em,
             "test_F1": test_f1,
-            "topk_eval": args.topk_eval
+            "topk_eval": args.topk_eval,
+            "val_metric": args.val_metric,
         }
         with open(metrics_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
-    print(f"[DONE] Training finished. Best VAL F1={best_val_f1:.4f} (EM={best_val_em:.4f}) @ epoch {best_val_epoch}.")
+    print(f"[DONE] Best VAL ({args.val_metric}={best_val_score:.4f}, F1={best_val_f1:.4f}) @ epoch {best_val_epoch}.")
     if os.path.exists(ckpt_path):
         _load_ckpt_into_trainer(trainer, ckpt_path)
     final_test_em, final_test_f1 = trainer.evaluate(
         test_graphs, args.test_json_dir, split_name="test",
-        allow_new_llm=bool(args.eval_allow_llm)
+        allow_new_llm=bool(args.eval_allow_llm), write_logs=True,
     )
     train_pure_sec = time.time() - t_train0
     tlog = os.environ.get("AGENTROUTER_TIMING_LOG", "").strip()
@@ -445,7 +366,6 @@ def main():
         with open(tlog, "a", encoding="utf-8") as tf:
             tf.write(json.dumps({"stage": "phase3_train", "pure_sec": round(train_pure_sec, 3)}) + "\n")
     print(f"[FINAL TEST (best-val ckpt @ ep {best_val_epoch})] EM={final_test_em:.4f} F1={final_test_f1:.4f} (pure_train={train_pure_sec:.2f}s)")
-
 
 
 if __name__ == "__main__":

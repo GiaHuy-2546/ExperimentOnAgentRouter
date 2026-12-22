@@ -1,0 +1,15 @@
+{
+  "id": "lmcu000/agentrouter-vietnamese-qa",
+  "title": "AgentRouter+ Phase 2 Vietnamese QA (VIMQA & UIT-ViQuAD 2.0)",
+  "code_file": "kaggle_vietnamese.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_tpu": "false",
+  "enable_internet": "true",
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}

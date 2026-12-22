@@ -192,4 +192,93 @@ def load_data_samples(task: str = "newsqa",
                         })
                 return out
 
+        if task == "vimqa":
+                # VIMQA (LREC 2022) — Vietnamese Multi-hop QA (HotpotQA schema, 10 Wiki docs/example)
+                # IMPORTANT: raw splits are clustered by yes/no vs span answers, so we deterministically
+                # shuffle each split with seed=42 BEFORE applying [start, end) slicing.
+                ds_all = load_dataset("nguyenlab/vimqa", "default")
+                raw_sp = ds_all[split]
+                base = _add_orig_idx(raw_sp).shuffle(seed=42)
+                base = _apply_absolute_slice(base, start, end)
+                if apply_filter:
+                        base = base.filter(
+                                lambda ex: bool(_trim(ex.get("question", ""))) and bool(_trim(ex.get("answer", "")))
+                        )
+                ds = base
+                n = min(max_samples, len(ds))
+                sp_low = (split or "").lower()
+                id_base = 1 if sp_low.startswith("train") else (501 if sp_low.startswith("val") else 601)
+                for i in range(n):
+                        ex = ds[i]
+                        ctx_parts = []
+                        ctx_obj = ex.get("context") or {}
+                        for title, sentences in zip(ctx_obj.get("title", []), ctx_obj.get("sentences", [])):
+                                body = " ".join(sentences) if isinstance(sentences, list) else str(sentences)
+                                ctx_parts.append(f"Title: {title}\n{body}")
+                        out.append({
+                                "id": str(id_base + i),
+                                "question": _trim(ex["question"]),
+                                "context": "\n\n".join(ctx_parts) if ctx_parts else "",
+                                "answer": _trim(ex.get("answer", "")),
+                                "orig_idx": int(ex["orig_idx"]),
+                                "row_idx": i,
+                        })
+                return out
+
+        if task == "viquad":
+                # UIT-ViQuAD 2.0 (COLING 2020 / VLSP 2021) — Vietnamese Direct/Extractive QA
+                # IMPORTANT: Official `test` split has hidden answers (answers=None).
+                # We filter answerable questions FIRST (`is_impossible == False` & non-empty answer):
+                #   - split="train": shuffled filtered official `train`
+                #   - split="validation": first half of shuffled unique article `title`s from official `validation`
+                #   - split="test": second half of shuffled unique article `title`s from official `validation`
+                # This guarantees 100% article-disjoint val/test splits with zero paragraph leakage.
+                import random as _rnd
+
+                ds_all = load_dataset("taidng/UIT-ViQuAD2.0")
+                sp_low = (split or "").lower()
+
+                def _is_answerable(ex):
+                        if ex.get("is_impossible"):
+                                return False
+                        ans = ex.get("answers")
+                        return (
+                                bool(_trim(ex.get("question", "")))
+                                and bool(_trim(ex.get("context", "")))
+                                and isinstance(ans, dict)
+                                and bool(ans.get("text"))
+                                and bool(_trim(str(ans["text"][0])))
+                        )
+
+                if sp_low.startswith("train"):
+                        base = _add_orig_idx(ds_all["train"]).filter(_is_answerable).shuffle(seed=42)
+                        id_base = 1
+                else:
+                        val_ans = _add_orig_idx(ds_all["validation"]).filter(_is_answerable)
+                        titles = sorted({str(t) for t in val_ans["title"]})
+                        rng = _rnd.Random(42)
+                        rng.shuffle(titles)
+                        mid = len(titles) // 2
+                        allowed = set(titles[:mid]) if sp_low.startswith("val") else set(titles[mid:])
+                        base = val_ans.filter(lambda ex: str(ex["title"]) in allowed).shuffle(seed=42)
+                        id_base = 501 if sp_low.startswith("val") else 601
+
+                base = _apply_absolute_slice(base, start, end)
+                ds = base
+                n = min(max_samples, len(ds))
+                for i in range(n):
+                        ex = ds[i]
+                        title = _trim(ex.get("title", ""))
+                        ctx_raw = _trim(ex.get("context", ""))
+                        ctx_full = f"Title: {title}\n{ctx_raw}" if title else ctx_raw
+                        out.append({
+                                "id": str(id_base + i),
+                                "question": _trim(ex["question"]),
+                                "context": ctx_full,
+                                "answer": _first_text(ex["answers"]),
+                                "orig_idx": int(ex["orig_idx"]),
+                                "row_idx": i,
+                        })
+                return out
+
         raise ValueError(f"Unknown task: {task}")
