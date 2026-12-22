@@ -30,3 +30,4 @@ kaggle_datasets/
 *.jsonl
 *.log
 *.logl
+SESSION_HANDOFF.md

@@ -84,7 +84,9 @@ class VietnameseKGExtractor:
                 stanza.download("vi", processors="tokenize,pos,depparse", verbose=False)
                 self.stanza_nlp = stanza.Pipeline(
                     lang="vi",
-                    processors="tokenize,pos,depparse",
+                    # depparse requires a lemma processor, but `vi` ships no lemma model: use identity.
+                    processors="tokenize,pos,lemma,depparse",
+                    lemma_use_identity=True,
                     use_gpu=device.startswith("cuda"),
                     verbose=False,
                 )
