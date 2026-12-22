@@ -29,14 +29,23 @@ from agentrouter_train import (
     exact_match,
     f1_score,
     INVALID_VOTE_ANSWERS,
+    DEFAULT_GRAPH_LLM24_SEC,
+    DEFAULT_GRAPH_ZEROLLM_SEC,
     parse_backbone_costs,
+    parse_strategy_costs,
     normalized_agent_cost_vector,
     query_latency_fraction,
+    query_latency_sec,
+    estimate_query_tokens,
+    pool_vram_gb,
+    build_active_agent_mask,
     parse_backbone_role,
     aggregate_answers_exact,
     aggregate_answers_mbr,
     select_agents_diverse_order,
     select_agents_adaptive_top_p,
+    select_agents_entropy_gated,
+    select_agents_cascade_early_exit,
 )
 
 
@@ -163,8 +172,34 @@ class Trainer:
                 self.opt, T_max=int(args.epochs), eta_min=args.lr * 0.05
             )
 
-        # Cost vector (real measured latencies from Session 1)
+        # Cost vector (real measured latencies from Session 1) & optional 2D strategy multipliers
         self.raw_bb_costs = parse_backbone_costs(str(getattr(args, "backbone_costs", "") or ""))
+        self.use_strategy_cost = bool(getattr(args, "use_strategy_cost", 0))
+        self.strategy_mults = parse_strategy_costs(str(getattr(args, "strategy_costs", "") or ""))
+        self.graph_build_sec_override = float(getattr(args, "graph_build_sec", -1.0))
+
+        # Pool pruning controls (implemented via logit/target/selection masking for full ckpt compat)
+        ex_bb_raw = str(getattr(args, "exclude_backbones", "") or "")
+        ex_ro_raw = str(getattr(args, "exclude_roles", "") or "")
+        self.exclude_backbones = [x.strip() for x in ex_bb_raw.split(",") if x.strip()]
+        self.exclude_roles = [x.strip() for x in ex_ro_raw.split(",") if x.strip()]
+        self.allowed_agents: Optional[List[str]] = None
+        allow_file = str(getattr(args, "allowed_agents_file", "") or "").strip()
+        if allow_file:
+            with open(allow_file, "r", encoding="utf-8") as af:
+                loaded_allow = json.load(af)
+            if isinstance(loaded_allow, dict):
+                loaded_allow = loaded_allow.get("agents") or loaded_allow.get("selected_agents") or []
+            if not isinstance(loaded_allow, list):
+                raise ValueError(f"allowed_agents_file must contain a JSON list of agent IDs: {allow_file}")
+            self.allowed_agents = [str(x).strip() for x in loaded_allow if str(x).strip()]
+        if self.exclude_backbones or self.exclude_roles or (self.allowed_agents is not None):
+            print(
+                f"[PoolPrune] exclude_bb={self.exclude_backbones} | exclude_roles={self.exclude_roles} "
+                f"| allowed_agents={len(self.allowed_agents) if self.allowed_agents is not None else 'all'}"
+            )
+        if self.use_strategy_cost:
+            print(f"[Cost2D] Enabled strategy cost multipliers: {self.strategy_mults}")
 
         # Optional semantic embedder for Hybrid MBR (`--agg_mode mbr_hybrid`)
         self._mbr_embedder = None
@@ -311,17 +346,42 @@ class Trainer:
         p = (1 - eps) * p + eps / max(len(vals), 1)
         return names, p
 
+    def _active_mask(self, agent_names: List[str]) -> List[bool]:
+        if not (self.exclude_backbones or self.exclude_roles or (self.allowed_agents is not None)):
+            return [True] * len(agent_names)
+        return build_active_agent_mask(
+            agent_names,
+            exclude_backbones=self.exclude_backbones,
+            exclude_roles=self.exclude_roles,
+            allowed_agents=self.allowed_agents,
+        )
+
+    def _resolve_graph_build_sec(self, graph_llm_calls: int) -> float:
+        if self.graph_build_sec_override >= 0.0:
+            return float(self.graph_build_sec_override)
+        if int(graph_llm_calls) <= 0:
+            return float(DEFAULT_GRAPH_ZEROLLM_SEC)
+        ds = str(getattr(self.args, "dataset", "") or "").strip().lower()
+        return float(DEFAULT_GRAPH_LLM24_SEC.get(ds, DEFAULT_GRAPH_LLM24_SEC["default"]))
+
     def _entropy_over_backbones(self, probs: torch.Tensor, agent_names: List[str]) -> torch.Tensor:
         groups = defaultdict(list)
         for i, name in enumerate(agent_names):
             bb, _ = parse_backbone_role(name)
             groups[bb].append(i)
         device = probs.device
-        masses = [probs[idxs].sum() for idxs in groups.values()]
+        masses = []
+        for idxs in groups.values():
+            m = probs[idxs].sum()
+            if float(m.detach().cpu()) > 1e-12:
+                masses.append(m)
         if not masses:
             return torch.zeros((), dtype=probs.dtype, device=device)
         masses_t = torch.stack(masses)
-        q = masses_t / (masses_t.sum() + 1e-9)
+        denom = masses_t.sum()
+        if float(denom.detach().cpu()) <= 1e-12:
+            return torch.zeros((), dtype=probs.dtype, device=device)
+        q = masses_t / (denom + 1e-9)
         return -(q * (q + 1e-9).log()).sum()
 
     # =========================
@@ -435,9 +495,19 @@ class Trainer:
                 logits = out
                 task_logits, type_pred_logits, type_id = None, None, None
 
-            probs_main = F.softmax(logits, dim=-1)
             agent_names = self._agent_list(data)
             assert len(agent_names) == int(logits.numel()), "Agent names mismatch with logits size."
+            active_mask = self._active_mask(agent_names)
+            has_prune = not all(active_mask)
+            if has_prune:
+                mask_t = torch.tensor(active_mask, dtype=torch.bool, device=logits.device)
+                logits = logits.masked_fill(~mask_t, -1e9)
+                if isinstance(task_logits, torch.Tensor) and task_logits.shape == logits.shape:
+                    task_logits = task_logits.masked_fill(~mask_t, -1e9)
+            else:
+                mask_t = None
+
+            probs_main = F.softmax(logits, dim=-1)
 
             q_text = getattr(data, "question_text", None)
             gold = getattr(data, "answer_text", None)
@@ -455,8 +525,8 @@ class Trainer:
                 gjson, agent_names, q_text, q_md5, allow_new_llm=True
             )
             per_agent_f1 = {ag: f1_score(agent_answers.get(ag, ""), gold) for ag in agent_names}
-            f1_vals = [per_agent_f1[ag] for ag in agent_names]
-            spread = (max(f1_vals) - min(f1_vals)) if f1_vals else 0.0
+            active_f1_vals = [per_agent_f1[ag] for i, ag in enumerate(agent_names) if active_mask[i]]
+            spread = (max(active_f1_vals) - min(active_f1_vals)) if active_f1_vals else 0.0
 
             # Disagreement-Weighted Supervision (Pillar 2): skip/zero KL on zero-variance samples
             if use_disagree:
@@ -468,7 +538,8 @@ class Trainer:
             name2i = {n: i for i, n in enumerate(names)}
             tgt = torch.zeros_like(probs_main)
             for i, ag in enumerate(agent_names):
-                tgt[i] = target[name2i[ag]] if ag in name2i else 0.0
+                if active_mask[i]:
+                    tgt[i] = target[name2i[ag]] if ag in name2i else 0.0
             tgt = tgt / (tgt.sum() + 1e-9)
 
             if kl_red == "sum":
@@ -515,7 +586,12 @@ class Trainer:
             # Cost-Aware latency penalty (Pillar 3, using real measured Session 1 latencies)
             if lam_cost > 0.0:
                 c_vec = torch.tensor(
-                    normalized_agent_cost_vector(agent_names, self.raw_bb_costs),
+                    normalized_agent_cost_vector(
+                        agent_names,
+                        self.raw_bb_costs,
+                        strategy_mults=self.strategy_mults,
+                        use_strategy_mult=self.use_strategy_cost,
+                    ),
                     device=logits.device,
                     dtype=probs_main.dtype,
                 )
@@ -588,9 +664,13 @@ class Trainer:
             data = self._sanitize_graph_for_model(graphs[idx], strip_qtype=strip_qtype)
             out = self.model(data)
             logits = out["logits"] if isinstance(out, dict) else out
-            probs = F.softmax(logits, dim=-1).detach().cpu().tolist()
             agent_names = self._agent_list(data)
-            assert len(agent_names) == len(probs), "Agent names mismatch with logits size."
+            assert len(agent_names) == int(logits.numel()), "Agent names mismatch with logits size."
+            active_mask = self._active_mask(agent_names)
+            if not all(active_mask):
+                mask_t = torch.tensor(active_mask, dtype=torch.bool, device=logits.device)
+                logits = logits.masked_fill(~mask_t, -1e9)
+            probs = F.softmax(logits, dim=-1).detach().cpu().tolist()
 
             q_text = getattr(data, "question_text", None)
             gold = getattr(data, "answer_text", None)
@@ -608,16 +688,34 @@ class Trainer:
                 gjson, agent_names, q_text, q_md5, allow_new_llm=allow_new_llm
             )
 
-            # Smooth expected-F1 reward across full distribution (for stable early stopping!)
-            exp_f1 = sum(float(probs[i]) * f1_score(all_agent_answers.get(ag, ""), gold) for i, ag in enumerate(agent_names))
+            # Smooth expected-F1 reward across active distribution (for stable early stopping!)
+            exp_f1 = sum(
+                float(probs[i]) * f1_score(all_agent_answers.get(ag, ""), gold)
+                for i, ag in enumerate(agent_names)
+                if active_mask[i]
+            )
             total_exp_f1 += exp_f1
 
-            A = len(agent_names)
+            n_active = sum(1 for m in active_mask if m)
             k_cfg = getattr(self.args, "topk_eval", None)
-            k = A if (k_cfg is None or int(k_cfg) <= 0 or int(k_cfg) > A) else int(k_cfg)
-            c_pen = normalized_agent_cost_vector(agent_names, self.raw_bb_costs) if cost_beta > 0 else None
+            k = n_active if (k_cfg is None or int(k_cfg) <= 0 or int(k_cfg) > n_active) else int(k_cfg)
+            c_pen = (
+                normalized_agent_cost_vector(
+                    agent_names,
+                    self.raw_bb_costs,
+                    strategy_mults=self.strategy_mults,
+                    use_strategy_mult=self.use_strategy_cost,
+                )
+                if cost_beta > 0
+                else None
+            )
             order_idx = select_agents_diverse_order(
-                agent_names, probs, diversity_alpha=div_alpha, cost_penalties=c_pen, cost_beta=cost_beta
+                agent_names,
+                probs,
+                diversity_alpha=div_alpha,
+                cost_penalties=c_pen,
+                cost_beta=cost_beta,
+                active_mask=active_mask,
             )
             sel_idx = order_idx[:k]
             sel_agents = [agent_names[i] for i in sel_idx]
@@ -663,13 +761,15 @@ class Trainer:
         graph_llm_calls: int = 0,
         save_pred_path: str = "",
         pred_top_p: float = 0.50,
-    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
+        run_resource_eval: bool = False,
+        save_cascade_pred_path: str = "",
+    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
         """
         Single-pass evaluation across:
-          1) Fixed K=1..24 sweep (with configured agg_mode & diversity_alpha)
+          1) Fixed K=1..24 sweep (with configured agg_mode, diversity_alpha, active pool mask)
           2) Per-agent EM/F1 matrix
-          3) Adaptive Top-p Pareto sweep (if `adaptive_ps` supplied): reports EM, F1, avg_k,
-             avg_unique_bb, avg_latency_frac, and avg_total_llm_calls (graph_llm_calls + avg_k).
+          3) Adaptive Top-p Pareto sweep (if `adaptive_ps` supplied) with 4-dim resource metrics
+          4) Entropy-Gated & Early-Exit Agreement Cascade sweeps (if `run_resource_eval=True`)
         """
         self.model.eval()
         cached_rows: List[Dict[str, Any]] = []
@@ -682,15 +782,20 @@ class Trainer:
         cost_beta = float(getattr(self.args, "cost_beta", 0.0))
         k_min = int(getattr(self.args, "adaptive_k_min", 1))
         k_max = int(getattr(self.args, "adaptive_k_max", 12))
+        graph_build_sec = self._resolve_graph_build_sec(graph_llm_calls)
 
         all_ans_texts = []
         for idx in tqdm(range(len(graphs)), desc=f"ForwardOnce[{split_name}]"):
             data = self._sanitize_graph_for_model(graphs[idx], strip_qtype=strip_qtype)
             out = self.model(data)
             logits = out["logits"] if isinstance(out, dict) else out
-            probs = F.softmax(logits, dim=-1).detach().cpu().tolist()
             agent_names = self._agent_list(data)
-            assert len(agent_names) == len(probs), "Agent names mismatch with logits size."
+            assert len(agent_names) == int(logits.numel()), "Agent names mismatch with logits size."
+            active_mask = self._active_mask(agent_names)
+            if not all(active_mask):
+                mask_t = torch.tensor(active_mask, dtype=torch.bool, device=logits.device)
+                logits = logits.masked_fill(~mask_t, -1e9)
+            probs = F.softmax(logits, dim=-1).detach().cpu().tolist()
             if not agent_order:
                 agent_order = list(agent_names)
 
@@ -715,18 +820,31 @@ class Trainer:
                 sums_em[ag] += exact_match(ans, gold)
                 sums_f1[ag] += f1_score(ans, gold)
 
-            c_pen = normalized_agent_cost_vector(agent_names, self.raw_bb_costs) if cost_beta > 0 else None
+            c_vec_full = normalized_agent_cost_vector(
+                agent_names,
+                self.raw_bb_costs,
+                strategy_mults=self.strategy_mults,
+                use_strategy_mult=self.use_strategy_cost,
+            )
+            c_pen = c_vec_full if cost_beta > 0 else None
             order_idx = select_agents_diverse_order(
-                agent_names, probs, diversity_alpha=div_alpha, cost_penalties=c_pen, cost_beta=cost_beta
+                agent_names,
+                probs,
+                diversity_alpha=div_alpha,
+                cost_penalties=c_pen,
+                cost_beta=cost_beta,
+                active_mask=active_mask,
             )
             cached_rows.append({
                 "qid_md5": q_md5,
                 "question": q_text,
                 "gold": gold,
                 "agent_names": agent_names,
+                "active_mask": active_mask,
                 "probs": probs,
                 "order_idx": order_idx,
                 "c_pen": c_pen,
+                "c_vec_full": c_vec_full,
                 "answers": all_answers,
             })
 
@@ -737,12 +855,19 @@ class Trainer:
         denom = max(n_eval, 1)
         sweep_records: List[Dict[str, Any]] = []
         for k_req in ks:
-            total_em, total_f1, total_lat = 0.0, 0.0, 0.0
+            total_em, total_f1, total_lat, total_lat_sec, total_tok, total_k = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+            pool_sz = 0
+            vram_gb = 0.0
             freq = Counter()
             for row in cached_rows:
                 agent_names = row["agent_names"]
-                A = len(agent_names)
-                k = A if (k_req <= 0 or k_req > A) else int(k_req)
+                active_mask = row["active_mask"]
+                active_agents = [ag for i, ag in enumerate(agent_names) if active_mask[i]]
+                n_act = len(active_agents)
+                if pool_sz == 0:
+                    pool_sz = n_act
+                    vram_gb = pool_vram_gb(active_agents)
+                k = n_act if (k_req <= 0 or k_req > n_act) else int(k_req)
                 sel_idx = row["order_idx"][:k]
                 sel_agents = [agent_names[i] for i in sel_idx]
                 for ag in sel_agents:
@@ -752,7 +877,20 @@ class Trainer:
                 pred = self._aggregate_answers(ans_topk, probs_topk)
                 total_em += exact_match(pred, row["gold"])
                 total_f1 += f1_score(pred, row["gold"])
-                total_lat += query_latency_fraction(sel_agents, agent_names, self.raw_bb_costs)
+                total_k += len(sel_agents)
+                total_lat += query_latency_fraction(
+                    sel_agents, agent_names, self.raw_bb_costs,
+                    strategy_mults=self.strategy_mults, use_strategy_mult=self.use_strategy_cost,
+                )
+                total_lat_sec += query_latency_sec(
+                    sel_agents, self.raw_bb_costs,
+                    strategy_mults=self.strategy_mults, use_strategy_mult=self.use_strategy_cost,
+                    graph_build_sec=graph_build_sec,
+                )
+                total_tok += estimate_query_tokens(
+                    sel_agents, row["answers"], graph_llm_calls=graph_llm_calls,
+                    strategy_mults=self.strategy_mults,
+                )
 
             ordered_agents = sorted(freq.items(), key=lambda x: (-x[1], x[0]))
             sweep_records.append({
@@ -760,8 +898,13 @@ class Trainer:
                 "topk": int(k_req),
                 "EM": total_em / denom,
                 "F1": total_f1 / denom,
+                "avg_k": round(total_k / denom, 2),
                 "avg_latency_frac": round(total_lat / denom, 4),
-                "avg_total_llm_calls": round(float(graph_llm_calls) + float(k_req), 2),
+                "avg_latency_sec": round(total_lat_sec / denom, 4),
+                "avg_est_tokens": round(total_tok / denom, 1),
+                "active_pool_size": int(pool_sz),
+                "pool_vram_gb": float(vram_gb),
+                "avg_total_llm_calls": round(float(graph_llm_calls) + (total_k / denom), 2),
                 "agents": [a for a, _ in ordered_agents[: int(k_req)]],
             })
 
@@ -777,9 +920,17 @@ class Trainer:
         if adaptive_ps:
             for tp in adaptive_ps:
                 total_em, total_f1, total_k, total_bb, total_lat = 0.0, 0.0, 0.0, 0.0, 0.0
+                total_lat_sec, total_tok = 0.0, 0.0
+                pool_sz = 0
+                vram_gb = 0.0
                 saved_preds = []
                 for row in cached_rows:
                     agent_names = row["agent_names"]
+                    active_mask = row["active_mask"]
+                    if pool_sz == 0:
+                        active_agents = [ag for i, ag in enumerate(agent_names) if active_mask[i]]
+                        pool_sz = len(active_agents)
+                        vram_gb = pool_vram_gb(active_agents)
                     sel_idx = select_agents_adaptive_top_p(
                         agent_names,
                         row["probs"],
@@ -789,6 +940,7 @@ class Trainer:
                         diversity_alpha=div_alpha,
                         cost_penalties=row["c_pen"],
                         cost_beta=cost_beta,
+                        active_mask=active_mask,
                     )
                     sel_agents = [agent_names[i] for i in sel_idx]
                     probs_sel = {agent_names[i]: float(row["probs"][i]) for i in sel_idx}
@@ -800,8 +952,22 @@ class Trainer:
                     total_f1 += f1_v
                     total_k += len(sel_agents)
                     total_bb += len({parse_backbone_role(ag)[0] for ag in sel_agents})
-                    lat_f = query_latency_fraction(sel_agents, agent_names, self.raw_bb_costs)
+                    lat_f = query_latency_fraction(
+                        sel_agents, agent_names, self.raw_bb_costs,
+                        strategy_mults=self.strategy_mults, use_strategy_mult=self.use_strategy_cost,
+                    )
+                    lat_s = query_latency_sec(
+                        sel_agents, self.raw_bb_costs,
+                        strategy_mults=self.strategy_mults, use_strategy_mult=self.use_strategy_cost,
+                        graph_build_sec=graph_build_sec,
+                    )
+                    tok_v = estimate_query_tokens(
+                        sel_agents, row["answers"], graph_llm_calls=graph_llm_calls,
+                        strategy_mults=self.strategy_mults,
+                    )
                     total_lat += lat_f
+                    total_lat_sec += lat_s
+                    total_tok += tok_v
                     if save_pred_path and abs(float(tp) - float(pred_top_p)) < 1e-6:
                         saved_preds.append({
                             "qid_md5": row["qid_md5"],
@@ -812,6 +978,8 @@ class Trainer:
                             "F1": f1_v,
                             "k_used": len(sel_agents),
                             "latency_frac": round(lat_f, 4),
+                            "latency_sec": round(lat_s, 4),
+                            "est_tokens": int(tok_v),
                             "selected_agents": sel_agents,
                             "agent_probs_selected": probs_sel,
                             "per_agent_answers": row["answers"],
@@ -826,9 +994,14 @@ class Trainer:
                     "avg_k": round(avg_k, 2),
                     "avg_unique_bb": round(total_bb / denom, 2),
                     "avg_latency_frac": round(total_lat / denom, 4),
+                    "avg_latency_sec": round(total_lat_sec / denom, 4),
+                    "avg_est_tokens": round(total_tok / denom, 1),
+                    "active_pool_size": int(pool_sz),
+                    "pool_vram_gb": float(vram_gb),
                     "graph_llm_calls": int(graph_llm_calls),
                     "avg_total_llm_calls": round(float(graph_llm_calls) + avg_k, 2),
                     "diversity_alpha": div_alpha,
+                    "cost_beta": cost_beta,
                     "agg_mode": str(getattr(self.args, "agg_mode", "exact")),
                 })
                 if saved_preds and save_pred_path:
@@ -836,4 +1009,234 @@ class Trainer:
                         for sp_rec in saved_preds:
                             pf.write(json.dumps(sp_rec, ensure_ascii=False) + "\n")
 
-        return sweep_records, per_agent_metrics, pareto_records
+        resource_records: List[Dict[str, Any]] = []
+        if run_resource_eval:
+            resource_records = self.evaluate_resource_strategies(
+                cached_rows,
+                split_name=split_name,
+                graph_llm_calls=graph_llm_calls,
+                save_cascade_pred_path=save_cascade_pred_path,
+            )
+
+        return sweep_records, per_agent_metrics, pareto_records, resource_records
+
+    def evaluate_resource_strategies(
+        self,
+        cached_rows: List[Dict[str, Any]],
+        split_name: str = "test",
+        graph_llm_calls: int = 0,
+        save_cascade_pred_path: str = "",
+    ) -> List[Dict[str, Any]]:
+        """
+        Evaluate Entropy-Gated Adaptive K and Early-Exit Agreement Cascade strategies
+        using the single-pass `cached_rows` (0 extra model forwards, 0 extra LLM calls).
+        """
+        if not cached_rows:
+            return []
+        denom = max(len(cached_rows), 1)
+        div_alpha = float(getattr(self.args, "diversity_alpha", 0.0))
+        cost_beta = float(getattr(self.args, "cost_beta", 0.0))
+        agg_mode = str(getattr(self.args, "agg_mode", "exact"))
+        graph_build_sec = self._resolve_graph_build_sec(graph_llm_calls)
+
+        sample_names = cached_rows[0]["agent_names"]
+        sample_mask = cached_rows[0]["active_mask"]
+        active_agents = [ag for i, ag in enumerate(sample_names) if sample_mask[i]]
+        pool_sz = len(active_agents)
+        vram_gb = pool_vram_gb(active_agents)
+
+        out: List[Dict[str, Any]] = []
+
+        # 1) Entropy-Gated Adaptive K grid
+        entropy_grid = [
+            (1, 4, 1.0),
+            (1, 6, 1.0),
+            (1, 8, 1.0),
+            (1, 10, 1.0),
+            (2, 8, 0.8),
+            (2, 12, 1.0),
+        ]
+        for k_lo, k_hi, gamma in entropy_grid:
+            tot_em, tot_f1, tot_k, tot_bb, tot_lat, tot_lat_s, tot_tok, tot_h = (
+                0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+            )
+            for row in cached_rows:
+                agent_names = row["agent_names"]
+                sel_idx, h_norm = select_agents_entropy_gated(
+                    agent_names,
+                    row["probs"],
+                    k_min=k_lo,
+                    k_max=k_hi,
+                    entropy_gamma=gamma,
+                    diversity_alpha=div_alpha,
+                    cost_penalties=row["c_pen"],
+                    cost_beta=cost_beta,
+                    active_mask=row["active_mask"],
+                )
+                sel_agents = [agent_names[i] for i in sel_idx]
+                probs_sel = {agent_names[i]: float(row["probs"][i]) for i in sel_idx}
+                ans_sel = {ag: row["answers"].get(ag, "") for ag in sel_agents}
+                pred = self._aggregate_answers(ans_sel, probs_sel)
+                tot_em += exact_match(pred, row["gold"])
+                tot_f1 += f1_score(pred, row["gold"])
+                tot_k += len(sel_agents)
+                tot_bb += len({parse_backbone_role(ag)[0] for ag in sel_agents})
+                tot_h += h_norm
+                tot_lat += query_latency_fraction(
+                    sel_agents, agent_names, self.raw_bb_costs,
+                    strategy_mults=self.strategy_mults, use_strategy_mult=self.use_strategy_cost,
+                )
+                tot_lat_s += query_latency_sec(
+                    sel_agents, self.raw_bb_costs,
+                    strategy_mults=self.strategy_mults, use_strategy_mult=self.use_strategy_cost,
+                    graph_build_sec=graph_build_sec,
+                )
+                tot_tok += estimate_query_tokens(
+                    sel_agents, row["answers"], graph_llm_calls=graph_llm_calls,
+                    strategy_mults=self.strategy_mults,
+                )
+            avg_k = tot_k / denom
+            out.append({
+                "split": split_name,
+                "strategy": "entropy_gated",
+                "k_min": int(k_lo),
+                "k_max": int(k_hi),
+                "entropy_gamma": float(gamma),
+                "cost_beta": float(cost_beta),
+                "diversity_alpha": float(div_alpha),
+                "agg_mode": agg_mode,
+                "EM": round(tot_em / denom, 6),
+                "F1": round(tot_f1 / denom, 6),
+                "avg_k": round(avg_k, 2),
+                "avg_unique_bb": round(tot_bb / denom, 2),
+                "avg_entropy_norm": round(tot_h / denom, 4),
+                "avg_latency_frac": round(tot_lat / denom, 4),
+                "avg_latency_sec": round(tot_lat_s / denom, 4),
+                "avg_est_tokens": round(tot_tok / denom, 1),
+                "active_pool_size": int(pool_sz),
+                "pool_vram_gb": float(vram_gb),
+                "graph_llm_calls": int(graph_llm_calls),
+                "avg_total_llm_calls": round(float(graph_llm_calls) + avg_k, 2),
+            })
+
+        # 2) Early-Exit Agreement Cascade grid (18 deduplicated operating points)
+        cascade_grid = [
+            (2, 6, 0.75, 0.0),
+            (2, 6, 0.85, 0.0),
+            (2, 6, 0.95, 0.0),
+            (2, 8, 0.75, 0.0),
+            (2, 8, 0.85, 0.0),
+            (2, 8, 0.95, 0.0),
+            (2, 8, 1.00, 0.0),
+            (2, 10, 0.85, 0.0),
+            (2, 10, 0.95, 0.0),
+            (3, 10, 0.85, 0.0),
+            (2, 6, 0.85, 0.8),
+            (2, 8, 0.75, 0.8),
+            (2, 8, 0.85, 0.8),
+            (2, 8, 0.95, 0.8),
+            (2, 10, 0.85, 0.8),
+            (2, 6, 0.85, 1.5),
+            (2, 8, 0.85, 1.5),
+            (3, 10, 0.85, 1.5),
+        ]
+        target_pred_cfg = (2, 8, 0.85, 0.8)
+        for k_init, k_hi, a_thr, c_beta in cascade_grid:
+            tot_em, tot_f1, tot_k, tot_bb, tot_lat, tot_lat_s, tot_tok, tot_exit = (
+                0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+            )
+            saved_preds: List[Dict[str, Any]] = []
+            want_save = bool(save_cascade_pred_path) and ((k_init, k_hi, a_thr, c_beta) == target_pred_cfg)
+            for row in cached_rows:
+                agent_names = row["agent_names"]
+                c_pen = row["c_vec_full"] if c_beta > 0 else None
+                sel_idx, meta = select_agents_cascade_early_exit(
+                    agent_names,
+                    row["probs"],
+                    row["answers"],
+                    k_init=k_init,
+                    k_max=k_hi,
+                    agree_thresh=a_thr,
+                    min_valid=2,
+                    diversity_alpha=div_alpha,
+                    cost_penalties=c_pen,
+                    cost_beta=c_beta,
+                    active_mask=row["active_mask"],
+                )
+                sel_agents = [agent_names[i] for i in sel_idx]
+                probs_sel = {agent_names[i]: float(row["probs"][i]) for i in sel_idx}
+                ans_sel = {ag: row["answers"].get(ag, "") for ag in sel_agents}
+                pred = self._aggregate_answers(ans_sel, probs_sel)
+                em_v = exact_match(pred, row["gold"])
+                f1_v = f1_score(pred, row["gold"])
+                lat_f = query_latency_fraction(
+                    sel_agents, agent_names, self.raw_bb_costs,
+                    strategy_mults=self.strategy_mults, use_strategy_mult=self.use_strategy_cost,
+                )
+                lat_s = query_latency_sec(
+                    sel_agents, self.raw_bb_costs,
+                    strategy_mults=self.strategy_mults, use_strategy_mult=self.use_strategy_cost,
+                    graph_build_sec=graph_build_sec,
+                )
+                tok_v = estimate_query_tokens(
+                    sel_agents, row["answers"], graph_llm_calls=graph_llm_calls,
+                    strategy_mults=self.strategy_mults,
+                )
+                tot_em += em_v
+                tot_f1 += f1_v
+                tot_k += len(sel_agents)
+                tot_bb += len({parse_backbone_role(ag)[0] for ag in sel_agents})
+                tot_lat += lat_f
+                tot_lat_s += lat_s
+                tot_tok += tok_v
+                if meta["exited_early"]:
+                    tot_exit += 1.0
+                if want_save:
+                    saved_preds.append({
+                        "qid_md5": row["qid_md5"],
+                        "question": row["question"],
+                        "gold": row["gold"],
+                        "final_pred": pred,
+                        "EM": em_v,
+                        "F1": f1_v,
+                        "k_used": int(meta["k_used"]),
+                        "exited_early": bool(meta["exited_early"]),
+                        "agree_ratio": float(meta["agree_ratio"]),
+                        "latency_frac": round(lat_f, 4),
+                        "latency_sec": round(lat_s, 4),
+                        "est_tokens": int(tok_v),
+                        "selected_agents": sel_agents,
+                        "selected_answers": {ag: row["answers"].get(ag, "") for ag in sel_agents},
+                        "full_pool_answers": row["answers"],
+                    })
+
+            if want_save and saved_preds:
+                with open(save_cascade_pred_path, "w", encoding="utf-8") as cf:
+                    for cp in saved_preds:
+                        cf.write(json.dumps(cp, ensure_ascii=False) + "\n")
+
+            avg_k = tot_k / denom
+            out.append({
+                "split": split_name,
+                "strategy": "early_exit_cascade",
+                "k_init": int(k_init),
+                "k_max": int(k_hi),
+                "agree_thresh": float(a_thr),
+                "cost_beta": float(c_beta),
+                "diversity_alpha": float(div_alpha),
+                "agg_mode": agg_mode,
+                "EM": round(tot_em / denom, 6),
+                "F1": round(tot_f1 / denom, 6),
+                "avg_k": round(avg_k, 2),
+                "early_exit_rate": round(tot_exit / denom, 4),
+                "avg_unique_bb": round(tot_bb / denom, 2),
+                "avg_latency_frac": round(tot_lat / denom, 4),
+                "avg_latency_sec": round(tot_lat_s / denom, 4),
+                "avg_est_tokens": round(tot_tok / denom, 1),
+                "active_pool_size": int(pool_sz),
+                "pool_vram_gb": float(vram_gb),
+                "graph_llm_calls": int(graph_llm_calls),
+                "avg_total_llm_calls": round(float(graph_llm_calls) + avg_k, 2),
+            })
+
+        return out

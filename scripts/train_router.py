@@ -82,6 +82,22 @@ def parse_args():
                         help="Cost-aware latency penalty weight (Pillar 3, e.g. 0.08)")
     parser.add_argument("--backbone_costs", type=str, default="",
                         help="Measured backbone latencies e.g. qwen2p5_3b:6.6,llama3p2_3b:7.9,phi3p5_mini:16.4,gemma2_2b:47.8")
+    parser.add_argument("--use_strategy_cost", type=int, default=0,
+                        help="1=include 2D strategy cost multipliers in latency/cost calculations")
+    parser.add_argument("--strategy_costs", type=str, default="",
+                        help="Strategy cost multipliers e.g. raw:1.0,summary:1.05,sc:1.15,cot:1.2,react_reflect:1.25,mad:1.3")
+    parser.add_argument("--graph_build_sec", type=float, default=-1.0,
+                        help="Measured graph build time in sec/query (<0 = auto from graph_llm_calls & dataset)")
+
+    # Pool pruning controls (masked over 24-node graph for full checkpoint/graph compatibility)
+    parser.add_argument("--exclude_backbones", type=str, default="",
+                        help="Comma-separated backbone IDs to prune, e.g. gemma2_2b")
+    parser.add_argument("--exclude_roles", type=str, default="",
+                        help="Comma-separated role IDs to prune, e.g. mad,summary")
+    parser.add_argument("--allowed_agents_file", type=str, default="",
+                        help="JSON file listing allowed agent IDs (e.g. from val-guided pruning)")
+    parser.add_argument("--resource_eval", type=int, default=0,
+                        help="1=evaluate Entropy-Gated & Early-Exit Cascade strategies in --eval_only")
 
     # Pillar 3 & 4 inference controls: Diversity-Aware Selection, Adaptive Top-p, Filtered Hybrid MBR
     parser.add_argument("--topk_eval", type=int, default=24)
@@ -204,21 +220,25 @@ def main():
         topk_results_path = os.path.join(args.out_dir, "eval_only_topk1_24_results.jsonl")
         pareto_results_path = os.path.join(args.out_dir, "eval_only_adaptive_pareto.jsonl")
         pred_save_path = os.path.join(args.out_dir, "eval_only_test_predictions.jsonl")
-        for p in [topk_results_path, pareto_results_path]:
+        resource_results_path = os.path.join(args.out_dir, "eval_only_resource_strategies.jsonl")
+        cascade_pred_path = os.path.join(args.out_dir, "eval_only_cascade_predictions.jsonl")
+        for p in [topk_results_path, pareto_results_path, resource_results_path]:
             if os.path.exists(p):
                 os.remove(p)
 
         ks = list(range(1, 25))
         adaptive_ps = [0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 1.00] if bool(args.adaptive_pareto) else None
+        do_res_eval = bool(getattr(args, "resource_eval", 0))
         allow_llm = bool(args.eval_allow_llm)
         t_eval0 = time.time()
 
         with open(topk_results_path, "a", encoding="utf-8") as f:
             if args.eval_split in ("val", "both"):
-                val_recs, _, val_pareto = trainer.evaluate_topk_sweep(
+                val_recs, _, val_pareto, _ = trainer.evaluate_topk_sweep(
                     val_graphs, args.val_json_dir, ks=ks, split_name="val",
                     allow_new_llm=allow_llm, adaptive_ps=adaptive_ps,
                     graph_llm_calls=int(args.graph_llm_calls),
+                    run_resource_eval=False,
                 )
                 for rec in val_recs:
                     f.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -230,17 +250,22 @@ def main():
                             pf.write(json.dumps(pr, ensure_ascii=False) + "\n")
 
             if args.eval_split in ("test", "both"):
-                test_recs, per_agent_metrics, test_pareto = trainer.evaluate_topk_sweep(
+                test_recs, per_agent_metrics, test_pareto, test_res = trainer.evaluate_topk_sweep(
                     test_graphs, args.test_json_dir, ks=ks, split_name="test",
                     allow_new_llm=allow_llm, adaptive_ps=adaptive_ps,
                     graph_llm_calls=int(args.graph_llm_calls),
                     save_pred_path=pred_save_path,
                     pred_top_p=float(args.pred_top_p),
+                    run_resource_eval=do_res_eval,
+                    save_cascade_pred_path=cascade_pred_path if do_res_eval else "",
                 )
                 for rec in test_recs:
                     f.write(json.dumps(rec, ensure_ascii=False) + "\n")
                     if rec["topk"] in (1, 3, 5, 10, 24):
-                        print(f"[eval_only][test] K={rec['topk']:2d} EM={rec['EM']:.4f} F1={rec['F1']:.4f} lat={rec['avg_latency_frac']:.2%}")
+                        print(
+                            f"[eval_only][test] K={rec['topk']:2d} EM={rec['EM']:.4f} F1={rec['F1']:.4f} "
+                            f"lat={rec['avg_latency_frac']:.2%} ({rec['avg_latency_sec']:.2f}s/q) tok={rec['avg_est_tokens']:.0f}"
+                        )
                 f.write(json.dumps({"split": "test", "topk": "per_agent", "per_agent_metrics": per_agent_metrics}, ensure_ascii=False) + "\n")
 
                 if test_pareto:
@@ -251,8 +276,36 @@ def main():
                                 print(
                                     f"[pareto][test] p={pr['top_p']:.2f} | EM={pr['EM']:.4f} F1={pr['F1']:.4f} "
                                     f"| avg_k={pr['avg_k']:.2f} (bb={pr['avg_unique_bb']:.2f}) "
-                                    f"| lat={pr['avg_latency_frac']:.2%} | total_calls={pr['avg_total_llm_calls']:.1f}"
+                                    f"| lat={pr['avg_latency_frac']:.2%} ({pr['avg_latency_sec']:.2f}s/q) "
+                                    f"| calls={pr['avg_total_llm_calls']:.1f}"
                                 )
+
+                if test_res:
+                    with open(resource_results_path, "a", encoding="utf-8") as rf:
+                        for rr in test_res:
+                            rf.write(json.dumps(rr, ensure_ascii=False) + "\n")
+                    best_ent = max(
+                        (r for r in test_res if r["strategy"] == "entropy_gated"),
+                        key=lambda x: x["F1"],
+                        default=None,
+                    )
+                    best_cas = max(
+                        (r for r in test_res if r["strategy"] == "early_exit_cascade"),
+                        key=lambda x: x["F1"],
+                        default=None,
+                    )
+                    if best_ent:
+                        print(
+                            f"[resource][entropy_gated] best F1={best_ent['F1']:.4f} EM={best_ent['EM']:.4f} "
+                            f"| avg_k={best_ent['avg_k']:.2f} | lat={best_ent['avg_latency_sec']:.2f}s/q "
+                            f"| calls={best_ent['avg_total_llm_calls']:.1f}"
+                        )
+                    if best_cas:
+                        print(
+                            f"[resource][cascade]       best F1={best_cas['F1']:.4f} EM={best_cas['EM']:.4f} "
+                            f"| avg_k={best_cas['avg_k']:.2f} (exit={best_cas['early_exit_rate']:.1%}) "
+                            f"| lat={best_cas['avg_latency_sec']:.2f}s/q | calls={best_cas['avg_total_llm_calls']:.1f}"
+                        )
 
         eval_pure_sec = time.time() - t_eval0
         tlog = os.environ.get("AGENTROUTER_TIMING_LOG", "").strip()

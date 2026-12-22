@@ -1,0 +1,21 @@
+{
+  "id": "lmcu000/agentrouter-resource-efficiency",
+  "title": "AgentRouter Resource Efficiency (Task 1)",
+  "code_file": "kaggle_resource_efficiency.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "keywords": [
+    "gpu"
+  ],
+  "machine_shape": "NvidiaTeslaT4",
+  "dataset_sources": [
+    "lmcu000/agentrouter-baseline-s1-outputs"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}
