@@ -1,0 +1,51 @@
+{
+  "task": "hotpotqa",
+  "mode": "FULL",
+  "n_train": 500,
+  "n_val": 100,
+  "n_test": 100,
+  "n_total": 700,
+  "n_seeds": 3,
+  "epochs": 10,
+  "phase2_models": {
+    "qwen2p5_3b": {
+      "startup_sec": 68.7,
+      "wall_sec": 123.35,
+      "skipped": false
+    },
+    "llama3p2_3b": {
+      "startup_sec": 138.52,
+      "wall_sec": 47.54,
+      "skipped": false
+    },
+    "phi3p5_mini": {
+      "startup_sec": 145.91,
+      "wall_sec": 47.52,
+      "skipped": false
+    },
+    "gemma2_2b": {
+      "startup_sec": 69.96,
+      "wall_sec": 128.61,
+      "skipped": false
+    }
+  },
+  "phase1a_spacy_wall_sec": 234.89,
+  "phase1b_startup_sec": 139.04,
+  "phase1b_kg_wall_sec": 3042.18,
+  "phase1b_qtype_wall_sec": 32.15,
+  "phase1c_bert_wall_sec": 162.69,
+  "phase3_wall_sec": 675.31,
+  "phase4_wall_sec": 10.27,
+  "task_total_sec": 5102.57,
+  "pure_sec": {
+    "phase1a_spacy": 161.941,
+    "phase1b_kg": 2998.23,
+    "phase1c_bert": 117.32499999999999,
+    "phase2::qwen2p5_3b": 89.98800000000001,
+    "phase2::llama3p2_3b": 14.018,
+    "phase2::phi3p5_mini": 7.843,
+    "phase2::gemma2_2b": 83.44,
+    "phase3_train": 599.558,
+    "phase3_eval_only": 4.781000000000001
+  }
+}

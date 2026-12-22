@@ -1,0 +1,51 @@
+{
+  "task": "newsqa",
+  "mode": "FULL",
+  "n_train": 500,
+  "n_val": 100,
+  "n_test": 100,
+  "n_total": 700,
+  "n_seeds": 3,
+  "epochs": 10,
+  "phase2_models": {
+    "qwen2p5_3b": {
+      "startup_sec": 71.77,
+      "wall_sec": 323.32,
+      "skipped": false
+    },
+    "llama3p2_3b": {
+      "startup_sec": 89.78,
+      "wall_sec": 383.98,
+      "skipped": false
+    },
+    "phi3p5_mini": {
+      "startup_sec": 91.73,
+      "wall_sec": 892.04,
+      "skipped": false
+    },
+    "gemma2_2b": {
+      "startup_sec": 61.26,
+      "wall_sec": 2807.93,
+      "skipped": false
+    }
+  },
+  "phase1a_spacy_wall_sec": 132.95,
+  "phase1b_startup_sec": 92.97,
+  "phase1b_kg_wall_sec": 1234.58,
+  "phase1b_qtype_wall_sec": 23.1,
+  "phase1c_bert_wall_sec": 95.86,
+  "phase3_wall_sec": 477.05,
+  "phase4_wall_sec": 9.2,
+  "task_total_sec": 6821.78,
+  "pure_sec": {
+    "phase1a_spacy": 63.567,
+    "phase1b_kg": 1188.454,
+    "phase1c_bert": 52.699999999999996,
+    "phase2::qwen2p5_3b": 290.71,
+    "phase2::llama3p2_3b": 347.70799999999997,
+    "phase2::phi3p5_mini": 857.327,
+    "phase2::gemma2_2b": 2762.561,
+    "phase3_train": 405.833,
+    "phase3_eval_only": 3.274
+  }
+}
