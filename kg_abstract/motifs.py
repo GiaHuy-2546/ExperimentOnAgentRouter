@@ -63,19 +63,37 @@ _NER_TO_TYPE_NODE: Dict[str, str] = {
 }
 
 _RE_COMPARISON = re.compile(
-    r"\b(both|same|compare|comparison|which\b.*\bor\b|more|less|older|younger|"
-    r"earlier|later|first|larger|smaller|higher|lower|longer|shorter|between)\b",
+    r"(\b(both|same|compare|comparison|which\b.*\bor\b|more|less|older|younger|"
+    r"earlier|later|first|larger|smaller|higher|lower|longer|shorter|between)\b|"
+    r"(cả hai|giống nhau|khác nhau|so sánh|hay là|trước hay sau|nhiều hơn|ít hơn|lớn hơn|nhỏ hơn|cao hơn|thấp hơn|sớm hơn|muộn hơn|cùng ))",
     re.IGNORECASE,
 )
 _RE_NUMERIC = re.compile(
-    r"\b(how many|how much|how old|how long|what year|which year|when\b|"
-    r"number of|total|count|age|born|died|founded|started|established|population|distance)\b",
+    r"(\b(how many|how much|how old|how long|what year|which year|when\b|"
+    r"number of|total|count|age|born|died|founded|started|established|population|distance)\b|"
+    r"(bao nhiêu|mấy|năm nào|khi nào|ngày nào|thời gian nào|thành lập|ra đời|sinh năm|mất năm|dân số|tổng số|tuổi))",
     re.IGNORECASE,
 )
-_RE_WHO = re.compile(r"\b(who|whose|whom|author|director|actor|actress|singer|founder|president)\b", re.IGNORECASE)
-_RE_WHERE = re.compile(r"\b(where|which city|which country|which state|located|capital|region)\b", re.IGNORECASE)
-_RE_ORG = re.compile(r"\b(company|organization|university|band|team|studio|magazine|network|club|agency)\b", re.IGNORECASE)
-_RE_WORK = re.compile(r"\b(film|movie|book|novel|album|song|series|show|play|painting|game|award)\b", re.IGNORECASE)
+_RE_WHO = re.compile(
+    r"(\b(who|whose|whom|author|director|actor|actress|singer|founder|president)\b|"
+    r"(là ai|ai là|người nào|tác giả|đạo diễn|diễn viên|ca sĩ|nhà sáng lập|chủ tịch|tổng thống))",
+    re.IGNORECASE,
+)
+_RE_WHERE = re.compile(
+    r"(\b(where|which city|which country|which state|located|capital|region)\b|"
+    r"(ở đâu|tại đâu|thành phố nào|quốc gia nào|nước nào|tỉnh nào|thủ đô|khu vực|nằm ở))",
+    re.IGNORECASE,
+)
+_RE_ORG = re.compile(
+    r"(\b(company|organization|university|band|team|studio|magazine|network|club|agency)\b|"
+    r"(công ty|tổ chức|đại học|trường|ban nhạc|đội bóng|tạp chí|hãng|câu lạc bộ|cơ quan))",
+    re.IGNORECASE,
+)
+_RE_WORK = re.compile(
+    r"(\b(film|movie|book|novel|album|song|series|show|play|painting|game|award)\b|"
+    r"(bộ phim|phim|cuốn sách|tiểu thuyết|album|bài hát|ca khúc|chương trình|trò chơi|giải thưởng|tác phẩm))",
+    re.IGNORECASE,
+)
 
 
 def _compute_topology(graph: Dict[str, Any]) -> Tuple[Dict[str, int], Dict[str, int], Set[str]]:

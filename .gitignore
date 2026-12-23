@@ -31,3 +31,12 @@ kaggle_datasets/
 *.log
 *.logl
 SESSION_HANDOFF.md
+
+# Next.js Web UI
+ui/node_modules/
+ui/.next/
+ui/out/
+
+# Shared LLM benchmark archive (do not publish raw datasets)
+share.zip
+agentrouter_llm_data/

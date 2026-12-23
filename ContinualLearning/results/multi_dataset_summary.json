@@ -1,0 +1,354 @@
+{
+  "seeds": [
+    42,
+    123,
+    2024,
+    7,
+    99
+  ],
+  "exp_a_cross_dataset": {
+    "1. Static AgentRouter (HotpotQA only)": {
+      "hotpot_before": {
+        "mean": 0.6901,
+        "std": 0.0
+      },
+      "newsqa": {
+        "mean": 0.5904,
+        "std": 0.0
+      },
+      "vimqa": {
+        "mean": 0.6067,
+        "std": 0.0
+      },
+      "viquad": {
+        "mean": 0.6762,
+        "std": 0.0
+      },
+      "avg_unseen": {
+        "mean": 0.6244,
+        "std": 0.0
+      },
+      "hotpot_after": {
+        "mean": 0.6901,
+        "std": 0.0
+      },
+      "forgetting": {
+        "mean": 0.0,
+        "std": 0.0
+      }
+    },
+    "2. Online SGD Router": {
+      "hotpot_before": {
+        "mean": 0.6986,
+        "std": 0.0
+      },
+      "newsqa": {
+        "mean": 0.5483,
+        "std": 0.0051
+      },
+      "vimqa": {
+        "mean": 0.6223,
+        "std": 0.0174
+      },
+      "viquad": {
+        "mean": 0.6775,
+        "std": 0.0026
+      },
+      "avg_unseen": {
+        "mean": 0.616,
+        "std": 0.0069
+      },
+      "hotpot_after": {
+        "mean": 0.6682,
+        "std": 0.0102
+      },
+      "forgetting": {
+        "mean": 0.0304,
+        "std": 0.0102
+      }
+    },
+    "3. Flat LinUCB (Text-Only, No KG)": {
+      "hotpot_before": {
+        "mean": 0.7062,
+        "std": 0.0
+      },
+      "newsqa": {
+        "mean": 0.5639,
+        "std": 0.0039
+      },
+      "vimqa": {
+        "mean": 0.6139,
+        "std": 0.0044
+      },
+      "viquad": {
+        "mean": 0.6666,
+        "std": 0.006
+      },
+      "avg_unseen": {
+        "mean": 0.6148,
+        "std": 0.0022
+      },
+      "hotpot_after": {
+        "mean": 0.6741,
+        "std": 0.0093
+      },
+      "forgetting": {
+        "mean": 0.0321,
+        "std": 0.0093
+      }
+    },
+    "4. Track3 KG Memory (Zero-Shot Static)": {
+      "hotpot_before": {
+        "mean": 0.6909,
+        "std": 0.0
+      },
+      "newsqa": {
+        "mean": 0.5882,
+        "std": 0.0
+      },
+      "vimqa": {
+        "mean": 0.5893,
+        "std": 0.0
+      },
+      "viquad": {
+        "mean": 0.6638,
+        "std": 0.0
+      },
+      "avg_unseen": {
+        "mean": 0.6138,
+        "std": 0.0
+      },
+      "hotpot_after": {
+        "mean": 0.6909,
+        "std": 0.0
+      },
+      "forgetting": {
+        "mean": 0.0,
+        "std": 0.0
+      }
+    },
+    "5. Track3 KG Memory (Online Oracle, lambda=0.95)": {
+      "hotpot_before": {
+        "mean": 0.6909,
+        "std": 0.0
+      },
+      "newsqa": {
+        "mean": 0.5589,
+        "std": 0.011
+      },
+      "vimqa": {
+        "mean": 0.6105,
+        "std": 0.0107
+      },
+      "viquad": {
+        "mean": 0.6749,
+        "std": 0.007
+      },
+      "avg_unseen": {
+        "mean": 0.6148,
+        "std": 0.0043
+      },
+      "hotpot_after": {
+        "mean": 0.6383,
+        "std": 0.0176
+      },
+      "forgetting": {
+        "mean": 0.0526,
+        "std": 0.0176
+      }
+    },
+    "6. Track3 KG Memory (Online Label-Free, 0 Labels)": {
+      "hotpot_before": {
+        "mean": 0.6909,
+        "std": 0.0
+      },
+      "newsqa": {
+        "mean": 0.586,
+        "std": 0.006
+      },
+      "vimqa": {
+        "mean": 0.5486,
+        "std": 0.1185
+      },
+      "viquad": {
+        "mean": 0.6386,
+        "std": 0.0626
+      },
+      "avg_unseen": {
+        "mean": 0.5911,
+        "std": 0.0621
+      },
+      "hotpot_after": {
+        "mean": 0.7003,
+        "std": 0.0152
+      },
+      "forgetting": {
+        "mean": -0.0094,
+        "std": 0.0152
+      }
+    }
+  },
+  "exp_b_vylinh_cold_start": {
+    "vylinh_agents": [
+      "BACKBONE::vylinh_3b::AGENT::raw",
+      "BACKBONE::vylinh_3b::AGENT::reason"
+    ],
+    "best_base_agent": "BACKBONE::qwen2p5_3b::AGENT::reason (70.58% F1)",
+    "best_vylinh_agent": "BACKBONE::vylinh_3b::AGENT::reason (68.49% F1)",
+    "test_size": 349,
+    "methods": {
+      "Static (4 Base LLMs, No VyLinh)": {
+        "cum_f1": {
+          "mean": 0.7005,
+          "std": 0.0097
+        },
+        "last100_f1": {
+          "mean": 0.7324,
+          "std": 0.0155
+        },
+        "vylinh_picks": {
+          "mean": 0.0,
+          "std": 0.0
+        }
+      },
+      "Online SGD + VyLinh Injected": {
+        "cum_f1": {
+          "mean": 0.6756,
+          "std": 0.0174
+        },
+        "last100_f1": {
+          "mean": 0.6746,
+          "std": 0.0244
+        },
+        "vylinh_picks": {
+          "mean": 1.4,
+          "std": 1.2
+        }
+      },
+      "Flat LinUCB + VyLinh Injected": {
+        "cum_f1": {
+          "mean": 0.6746,
+          "std": 0.0164
+        },
+        "last100_f1": {
+          "mean": 0.6838,
+          "std": 0.0335
+        },
+        "vylinh_picks": {
+          "mean": 0.0,
+          "std": 0.0
+        }
+      },
+      "Track3 KG Memory + VyLinh (Oracle + 30 Probes)": {
+        "cum_f1": {
+          "mean": 0.6609,
+          "std": 0.0187
+        },
+        "last100_f1": {
+          "mean": 0.6512,
+          "std": 0.0265
+        },
+        "vylinh_picks": {
+          "mean": 71.2,
+          "std": 45.6
+        }
+      },
+      "Track3 KG Memory + VyLinh (Label-Free, 0 Labels)": {
+        "cum_f1": {
+          "mean": 0.652,
+          "std": 0.0026
+        },
+        "last100_f1": {
+          "mean": 0.6311,
+          "std": 0.0428
+        },
+        "vylinh_picks": {
+          "mean": 3.6,
+          "std": 3.8262
+        }
+      }
+    }
+  },
+  "exp_c_mixed_dropout": {
+    "stream_len": 829,
+    "dropout_at": 414,
+    "disabled_agents": [
+      "BACKBONE::qwen2p5_3b::AGENT::raw",
+      "BACKBONE::qwen2p5_3b::AGENT::cot"
+    ],
+    "methods": {
+      "Static AgentRouter (Frozen)": {
+        "pre_f1": {
+          "mean": 0.6348,
+          "std": 0.0196
+        },
+        "post_f1": {
+          "mean": 0.0,
+          "std": 0.0
+        },
+        "dead_picks_post": {
+          "mean": 415.0,
+          "std": 0.0
+        },
+        "recovery_queries": {
+          "mean": 415.0,
+          "std": 0.0
+        }
+      },
+      "Flat LinUCB (Text-Only, No KG)": {
+        "pre_f1": {
+          "mean": 0.631,
+          "std": 0.007
+        },
+        "post_f1": {
+          "mean": 0.4777,
+          "std": 0.1058
+        },
+        "dead_picks_post": {
+          "mean": 93.6,
+          "std": 72.1737
+        },
+        "recovery_queries": {
+          "mean": 2.4,
+          "std": 3.4986
+        }
+      },
+      "Track3 KG Memory (Oracle, lambda=0.92)": {
+        "pre_f1": {
+          "mean": 0.6292,
+          "std": 0.0175
+        },
+        "post_f1": {
+          "mean": 0.6282,
+          "std": 0.0253
+        },
+        "dead_picks_post": {
+          "mean": 1.8,
+          "std": 1.3266
+        },
+        "recovery_queries": {
+          "mean": 0.6,
+          "std": 1.2
+        }
+      },
+      "Track3 KG Memory (Label-Free, lambda=0.92)": {
+        "pre_f1": {
+          "mean": 0.6332,
+          "std": 0.0204
+        },
+        "post_f1": {
+          "mean": 0.6175,
+          "std": 0.0172
+        },
+        "dead_picks_post": {
+          "mean": 5.8,
+          "std": 1.3266
+        },
+        "recovery_queries": {
+          "mean": 6.2,
+          "std": 2.9257
+        }
+      }
+    }
+  }
+}
