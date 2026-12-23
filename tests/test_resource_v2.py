@@ -5,8 +5,10 @@ import json
 import os
 import sys
 import tempfile
+import time
 import types
 import unittest
+import zipfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
@@ -29,14 +31,33 @@ def _load_pure_modules():
     rep_mod = importlib.util.module_from_spec(rep_spec)
     sys.modules["resource_v2_report"] = rep_mod
     rep_spec.loader.exec_module(rep_mod)
+
+    # Stub lightweight modules so run_resource_v2 imports cleanly without torch/numpy/regex
+    if f"{pkg_name}.batch_prompts" not in sys.modules:
+        bp = types.ModuleType(f"{pkg_name}.batch_prompts")
+        bp.BASE_LLMS = ("qwen2p5_3b", "llama3p2_3b", "phi3p5_mini", "gemma2_2b")
+        bp.SETTINGS = ("raw", "cot", "sc", "mad", "react_reflect", "summary")
+        bp.agent_id = lambda llm, s: f"BACKBONE::{llm}::AGENT::{s}"
+        sys.modules[f"{pkg_name}.batch_prompts"] = bp
+    if f"{pkg_name}.evidence" not in sys.modules:
+        ev = types.ModuleType(f"{pkg_name}.evidence")
+        ev.build_views = lambda *a, **kw: {}
+        ev.evidence_kept = lambda *a, **kw: True
+        sys.modules[f"{pkg_name}.evidence"] = ev
+
+    run_spec = importlib.util.spec_from_file_location("run_resource_v2", os.path.join(ROOT, "scripts", "run_resource_v2.py"))
+    run_mod = importlib.util.module_from_spec(run_spec)
+    sys.modules["run_resource_v2"] = run_mod
+    run_spec.loader.exec_module(run_mod)
     return (
         sys.modules[f"{pkg_name}.stats_utils"],
         sys.modules[f"{pkg_name}.cascade_utils"],
         rep_mod,
+        run_mod,
     )
 
 
-_su, _cu, _rep = _load_pure_modules()
+_su, _cu, _rep, _run = _load_pure_modules()
 BBS = ["qwen2p5_3b", "llama3p2_3b", "phi3p5_mini", "gemma2_2b"]
 ROLES = ["raw", "cot", "sc", "mad", "react_reflect", "summary"]
 AGENTS = [f"BACKBONE::{b}::AGENT::{r}" for b in BBS for r in ROLES]
@@ -179,6 +200,121 @@ class TestResourceV2(unittest.TestCase):
             self.assertIn("is non-inferior", res["newsqa"]["claim"])
             for fn in ("resource_v2_report.md", "resource_v2_summary.json", "table_resource_v2_acl.tex"):
                 self.assertTrue(os.path.exists(os.path.join(out_dir, fn)))
+
+    def test_restore_from_resume_dir_and_zip_preserves_newer_local(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. Directory resume source (with nested Kaggle-style prefix + ignored folders)
+            src_dir = os.path.join(tmp, "prev_mount", "kaggle", "working", "work_hotpotqa_full")
+            os.makedirs(os.path.join(src_dir, "hotpotqa"), exist_ok=True)
+            os.makedirs(os.path.join(src_dir, "answers"), exist_ok=True)
+            os.makedirs(os.path.join(src_dir, "logs"), exist_ok=True)
+            os.makedirs(os.path.join(src_dir, "report"), exist_ok=True)
+
+            with open(os.path.join(src_dir, "hotpotqa", "questions.json"), "w", encoding="utf-8") as f:
+                f.write('[{"qid":"q1"}]')
+            with open(os.path.join(src_dir, "answers", "qwen2p5_3b__01.jsonl"), "w", encoding="utf-8") as f:
+                f.write('{"task":"hotpotqa","qid":"q1"}\n')
+            with open(os.path.join(src_dir, "frozen_config.json"), "w", encoding="utf-8") as f:
+                f.write('{"from":"dir_old"}')
+            with open(os.path.join(src_dir, "bench_partial_qwen2p5_3b.json"), "w", encoding="utf-8") as f:
+                f.write('{"backbone":"qwen2p5_3b"}')
+            # Should be ignored
+            with open(os.path.join(src_dir, "logs", "worker.log"), "w", encoding="utf-8") as f:
+                f.write("log")
+            with open(os.path.join(src_dir, "report", "frozen_config.json"), "w", encoding="utf-8") as f:
+                f.write('{"from":"ignored_report"}')
+
+            old_ts = time.time() - 3600
+            for root_p, _, files in os.walk(src_dir):
+                for fn in files:
+                    os.utime(os.path.join(root_p, fn), (old_ts, old_ts))
+
+            dst_dir = os.path.join(tmp, "local_work")
+            os.makedirs(dst_dir, exist_ok=True)
+            # Pre-create a newer local frozen_config.json that MUST NOT be overwritten
+            local_frozen = os.path.join(dst_dir, "frozen_config.json")
+            with open(local_frozen, "w", encoding="utf-8") as f:
+                f.write('{"from":"local_new"}')
+
+            st_dir = _run.restore_from_resume(os.path.join(tmp, "prev_mount"), dst_dir)
+            self.assertEqual(st_dir["kind"], "dir")
+            self.assertEqual(st_dir["restored"], 3)
+            self.assertEqual(st_dir["skipped_newer"], 1)
+            self.assertTrue(os.path.exists(os.path.join(dst_dir, "hotpotqa", "questions.json")))
+            self.assertTrue(os.path.exists(os.path.join(dst_dir, "answers", "qwen2p5_3b__01.jsonl")))
+            self.assertTrue(os.path.exists(os.path.join(dst_dir, "bench_partial_qwen2p5_3b.json")))
+            self.assertFalse(os.path.exists(os.path.join(dst_dir, "logs", "worker.log")))
+            with open(local_frozen, encoding="utf-8") as f:
+                self.assertEqual(f.read(), '{"from":"local_new"}')
+
+            # 2. Zip resume source
+            zip_path = os.path.join(tmp, "resource_v2_hotpotqa_FULL.zip")
+            with zipfile.ZipFile(zip_path, "w") as zf:
+                zi_old = zipfile.ZipInfo("kaggle/working/work_hotpotqa_full/frozen_config.json", (2024, 1, 1, 0, 0, 0))
+                zf.writestr(zi_old, '{"from":"zip_old"}')
+                zi_ok = zipfile.ZipInfo("kaggle/working/work_hotpotqa_full/test_results.json", (2024, 1, 1, 0, 0, 0))
+                zf.writestr(zi_ok, '{"task":"hotpotqa"}')
+                zi_ans = zipfile.ZipInfo("kaggle/working/work_hotpotqa_full/answers/gemma2_2b__01.jsonl", (2024, 1, 1, 0, 0, 0))
+                zf.writestr(zi_ans, '{"task":"hotpotqa","qid":"q2"}\n')
+                zi_ign = zipfile.ZipInfo("kaggle/working/work_hotpotqa_full/report/test_results.json", (2024, 1, 1, 0, 0, 0))
+                zf.writestr(zi_ign, '{"ignored":true}')
+
+            dst_zip = os.path.join(tmp, "local_zip_work")
+            os.makedirs(dst_zip, exist_ok=True)
+            local_frozen_z = os.path.join(dst_zip, "frozen_config.json")
+            with open(local_frozen_z, "w", encoding="utf-8") as f:
+                f.write('{"from":"local_newer_than_zip"}')
+
+            st_zip = _run.restore_from_resume(zip_path, dst_zip)
+            self.assertEqual(st_zip["kind"], "zip")
+            self.assertEqual(st_zip["restored"], 2)
+            self.assertEqual(st_zip["skipped_newer"], 1)
+            self.assertTrue(os.path.exists(os.path.join(dst_zip, "test_results.json")))
+            self.assertTrue(os.path.exists(os.path.join(dst_zip, "answers", "gemma2_2b__01.jsonl")))
+            with open(local_frozen_z, encoding="utf-8") as f:
+                self.assertEqual(f.read(), '{"from":"local_newer_than_zip"}')
+
+    def test_have_answers_and_add_chunks_deduplication(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ans_dir = os.path.join(tmp, "answers")
+            os.makedirs(ans_dir, exist_ok=True)
+            # Mark q1/raw and q2/cot already completed for qwen2p5_3b on hotpotqa/graph/direct
+            with open(os.path.join(ans_dir, "qwen2p5_3b__part1.jsonl"), "w", encoding="utf-8") as f:
+                f.write(json.dumps({"task": "hotpotqa", "qid": "q1", "llm": "qwen2p5_3b", "set": "raw", "view": "graph", "kind": "direct"}) + "\n")
+                f.write(json.dumps({"task": "hotpotqa", "qid": "q2", "llm": "qwen2p5_3b", "set": "cot", "view": "graph", "kind": "direct"}) + "\n")
+                # Corrupt trailing line (simulate hard kill mid-write) must be ignored cleanly
+                f.write('{"task":"hotpotqa","qid":"q3"\n')
+
+            have = _run._have_answers(tmp, "hotpotqa")
+            self.assertEqual(len(have), 2)
+            added = _run._add_chunks(tmp, "hotpotqa", ["q1", "q2"], "direct", "qwen2p5_3b", "graph", ["raw", "cot"], 1, have)
+            self.assertEqual(added, 1)
+            jpath = os.path.join(tmp, "jobs", "qwen2p5_3b", "01_hotpotqa_direct_graph_00.json")
+            job = json.load(open(jpath, encoding="utf-8"))
+            self.assertEqual([tuple(x) for x in job["items"]], [("q2", "raw"), ("q1", "cot")])
+
+            # When all items are already answered, 0 chunks queued
+            with open(os.path.join(ans_dir, "qwen2p5_3b__part2.jsonl"), "w", encoding="utf-8") as f:
+                f.write(json.dumps({"task": "hotpotqa", "qid": "q2", "llm": "qwen2p5_3b", "set": "raw", "view": "graph", "kind": "direct"}) + "\n")
+                f.write(json.dumps({"task": "hotpotqa", "qid": "q1", "llm": "qwen2p5_3b", "set": "cot", "view": "graph", "kind": "direct"}) + "\n")
+            have2 = _run._have_answers(tmp, "hotpotqa")
+            self.assertEqual(_run._add_chunks(tmp, "hotpotqa", ["q1", "q2"], "direct", "qwen2p5_3b", "graph", ["raw", "cot"], 1, have2), 0)
+
+    def test_run_status_paused_vs_completed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paused = _run._write_status(tmp, "PAUSED_STAGE2_LLM", False, task="hotpotqa", remaining_chunks=5, extract_done=True)
+            sp = os.path.join(tmp, "run_status.json")
+            self.assertTrue(os.path.exists(sp))
+            loaded_p = json.load(open(sp, encoding="utf-8"))
+            self.assertEqual(paused["state"], "PAUSED_STAGE2_LLM")
+            self.assertFalse(loaded_p["complete"])
+            self.assertEqual(loaded_p["remaining_chunks"], 5)
+
+            done = _run._write_status(tmp, "COMPLETED", True, task="hotpotqa", mode="FULL")
+            loaded_d = json.load(open(sp, encoding="utf-8"))
+            self.assertEqual(done["state"], "COMPLETED")
+            self.assertTrue(loaded_d["complete"])
+            self.assertEqual(loaded_d["mode"], "FULL")
 
 
 if __name__ == "__main__":

@@ -26,12 +26,15 @@ import hashlib
 import json
 import os
 import random
+import shutil
 import statistics
 import subprocess
 import sys
 import threading
 import time
+import zipfile
 from collections import Counter, defaultdict
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 HERE = os.path.abspath(os.path.dirname(__file__))
@@ -80,6 +83,141 @@ def write_json(obj: Any, path: str) -> None:
 def read_json(path: str) -> Any:
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+def _write_status(work: str, state: str, complete: bool, **extra: Any) -> Dict[str, Any]:
+    status = {
+        "state": state,
+        "complete": bool(complete),
+        "elapsed_min": round((time.time() - T0) / 60.0, 2),
+        "updated_at_utc": datetime.now(timezone.utc).isoformat(),
+    }
+    status.update(extra)
+    write_json(status, os.path.join(work, "run_status.json"))
+    return status
+
+
+_RESUME_TASK_FILES = {
+    "questions.json",
+    "split_manifest.json",
+    "extract.json",
+    "link_inputs.json",
+    "extract.done",
+    "build.done",
+}
+_RESUME_ROOT_FILES = {
+    "llm_timing.jsonl",
+    "measured_telemetry.json",
+    "frozen_config.json",
+    "test_results.json",
+    "real_gpu_bench.json",
+}
+_RESUME_IGNORED_PARENTS = {"report", "logs", "jobs", "checkpoints", "router_probs"}
+
+
+def _match_resume_relpath(raw_path: str) -> Optional[str]:
+    norm = raw_path.replace("\\", "/").lstrip("/")
+    if not norm or norm.endswith("/"):
+        return None
+    parts = [p for p in norm.split("/") if p]
+    if not parts:
+        return None
+    fname = parts[-1]
+    if fname.startswith(".") or ".tmp" in fname:
+        return None
+    parent = parts[-2] if len(parts) >= 2 else ""
+    if parent in _RESUME_IGNORED_PARENTS:
+        return None
+    if parent == "answers" and fname.endswith(".jsonl"):
+        return f"answers/{fname}"
+    if parent in ("hotpotqa", "newsqa") and fname in _RESUME_TASK_FILES:
+        return f"{parent}/{fname}"
+    if fname in _RESUME_ROOT_FILES:
+        return fname
+    if fname.startswith("bench_partial_") and fname.endswith(".json"):
+        return fname
+    return None
+
+
+def _should_restore(dst: str, src_mtime: float) -> bool:
+    if not os.path.exists(dst):
+        return True
+    try:
+        if os.path.getsize(dst) == 0:
+            return True
+        return src_mtime > os.path.getmtime(dst)
+    except OSError:
+        return True
+
+
+def restore_from_resume(resume_from: str, work: str) -> Dict[str, Any]:
+    """
+    Restore resumable progress from a previous run directory OR `.zip` archive into `work`.
+    Never overwrites an existing newer local file.
+    """
+    stats = {"source": resume_from, "restored": 0, "skipped_newer": 0, "kind": "none"}
+    if not resume_from:
+        return stats
+    src = os.path.abspath(resume_from)
+    dst_root = os.path.abspath(work)
+    if not os.path.exists(src):
+        log(f"[Resume] WARNING: --resume_from path does not exist: {src}")
+        return stats
+    if src == dst_root:
+        stats["kind"] = "same_dir"
+        return stats
+
+    os.makedirs(dst_root, exist_ok=True)
+    if os.path.isfile(src) and src.lower().endswith(".zip"):
+        stats["kind"] = "zip"
+        with zipfile.ZipFile(src, "r") as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                rel = _match_resume_relpath(info.filename)
+                if not rel:
+                    continue
+                dst = os.path.join(dst_root, rel.replace("/", os.sep))
+                src_mtime = time.mktime(info.date_time + (0, 0, -1))
+                if not _should_restore(dst, src_mtime):
+                    stats["skipped_newer"] += 1
+                    continue
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                tmp = f"{dst}.tmp{os.getpid()}"
+                with zf.open(info, "r") as zsrc, open(tmp, "wb") as out:
+                    shutil.copyfileobj(zsrc, out)
+                os.replace(tmp, dst)
+                try:
+                    os.utime(dst, (src_mtime, src_mtime))
+                except OSError:
+                    pass
+                stats["restored"] += 1
+    elif os.path.isdir(src):
+        stats["kind"] = "dir"
+        for cur, dirs, files in os.walk(src):
+            dirs[:] = [d for d in dirs if d not in _RESUME_IGNORED_PARENTS]
+            for fn in files:
+                full = os.path.join(cur, fn)
+                rel_raw = os.path.relpath(full, src)
+                rel = _match_resume_relpath(rel_raw)
+                if not rel:
+                    continue
+                dst = os.path.join(dst_root, rel.replace("/", os.sep))
+                src_mtime = os.path.getmtime(full)
+                if not _should_restore(dst, src_mtime):
+                    stats["skipped_newer"] += 1
+                    continue
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                tmp = f"{dst}.tmp{os.getpid()}"
+                shutil.copy2(full, tmp)
+                os.replace(tmp, dst)
+                stats["restored"] += 1
+    else:
+        log(f"[Resume] WARNING: unsupported --resume_from target: {src}")
+        return stats
+
+    log(f"[Resume] Restored {stats['restored']} files from {stats['kind']} ({stats['skipped_newer']} newer local files kept): {src}")
+    return stats
 
 
 def _group_id(ctx: str) -> str:
@@ -299,7 +437,7 @@ def _run_sh(work: str, name: str, cmd: List[Any], gpu: int) -> Tuple[int, float]
     return rc, time.time() - t0
 
 
-def run_extract_and_llm(args, questions: List[Dict[str, Any]]) -> None:
+def run_extract_and_llm(args, questions: List[Dict[str, Any]], hard_deadline: float) -> Tuple[bool, Dict[str, Any]]:
     task = args.task
     view = TASK_VIEW[task]
     work = args.work
@@ -307,12 +445,11 @@ def run_extract_and_llm(args, questions: List[Dict[str, Any]]) -> None:
     for d in ("jobs", "answers", "logs"):
         os.makedirs(os.path.join(work, d), exist_ok=True)
 
-    # Clear stale unstarted job files from interrupted runs
+    # Remove stale job & in-flight markers before rebuilding strictly from _have_answers (prevents duplicates on resume)
     for old_j in glob.glob(os.path.join(work, "jobs", "*", "*.json")):
         os.remove(old_j)
     for old_r in glob.glob(os.path.join(work, "jobs", "*", "*.run-*")):
-        name = old_r.rsplit(".run-", 1)[0]
-        os.rename(old_r, name + ".json")
+        os.remove(old_r)
 
     have = _have_answers(work, task)
     n_chunks = 0
@@ -324,15 +461,15 @@ def run_extract_and_llm(args, questions: List[Dict[str, Any]]) -> None:
     ext_done = os.path.join(work, task, "extract.done")
     if os.path.exists(ext_done):
         n_chunks += _add_chunks(work, task, qids, "links", "qwen2p5_3b", "original", ALL_AGENTS_24, 3, have)
-        log(f"[{task}] Reusing extract.done; queued {n_chunks} remaining LLM chunks.")
+        log(f"[{task}] Reusing extract.done; queued {n_chunks} remaining LLM chunks ({len(have)} answers already saved).")
     else:
-        log(f"[{task}] Queued {n_chunks} QA/qtype chunks; starting spaCy extraction + BatchEngine workers...")
+        log(f"[{task}] Queued {n_chunks} QA/qtype chunks ({len(have)} answers already saved); starting spaCy extraction + BatchEngine workers...")
 
     if n_chunks == 0 and os.path.exists(ext_done):
-        return
+        return True, {"remaining_chunks": 0, "extract_done": True}
 
     lock = threading.Lock()
-    deadline = T0 + float(args.hours) * 3600.0 - (180.0 if args.mode == "TEST" else 2400.0)
+    deadline = hard_deadline - (120.0 if args.mode == "TEST" else 3600.0)
     extract_running = [not os.path.exists(ext_done)]
     crashes: Counter = Counter()
 
@@ -348,7 +485,8 @@ def run_extract_and_llm(args, questions: List[Dict[str, Any]]) -> None:
                 gpu,
             )
             if rc != 0:
-                raise RuntimeError(f"extract_{task} failed (rc={rc})")
+                log(f"[WARN] extract_{task} failed (rc={rc})")
+                return
             with lock:
                 added = _add_chunks(work, task, qids, "links", "qwen2p5_3b", "original", ALL_AGENTS_24, 3, _have_answers(work, task))
             log(f"[{task}] Extraction done in {sec:.1f}s on GPU {gpu}; queued {added} KG-LLM-24 link chunks.")
@@ -407,32 +545,33 @@ def run_extract_and_llm(args, questions: List[Dict[str, Any]]) -> None:
     for th in threads:
         th.join()
 
-    if not os.path.exists(ext_done):
-        raise RuntimeError(f"[{task}] Extraction did not complete!")
+    ext_is_done = os.path.exists(ext_done)
     leftover = sum(len(_pending(llm)) for llm in BASE_LLMS)
-    if leftover:
-        log(f"[WARN] [{task}] {leftover} LLM chunks left uncompleted at deadline.")
+    if not ext_is_done or leftover > 0:
+        log(f"[PAUSE] [{task}] Stage 2 incomplete (extract_done={ext_is_done}, remaining_chunks={leftover}).")
+        return False, {"remaining_chunks": leftover, "extract_done": ext_is_done}
+    return True, {"remaining_chunks": 0, "extract_done": True}
 
 
 # =====================================================================
 # Stage 3: Build Original (KG-LLM-24) & Upgraded (KG-ZeroLLM) Graphs
 # =====================================================================
-def run_build_graphs(args) -> Tuple[str, str]:
+def run_build_graphs(args, graphs_dir: str) -> Tuple[str, str]:
     task = args.task
-    gdir = os.path.join(args.work, "graphs")
-    orig_pt = os.path.join(gdir, f"{task}_original.pt")
-    upg_pt = os.path.join(gdir, f"{task}_upgraded.pt")
+    os.makedirs(graphs_dir, exist_ok=True)
+    orig_pt = os.path.join(graphs_dir, f"{task}_original.pt")
+    upg_pt = os.path.join(graphs_dir, f"{task}_upgraded.pt")
     if os.path.exists(orig_pt) and os.path.exists(upg_pt):
-        log(f"[{task}] Reusing existing graphs in {gdir}")
+        log(f"[{task}] Reusing existing graphs in {graphs_dir}")
         return orig_pt, upg_pt
     rc, sec = _run_sh(
         args.work, f"build_{task}",
-        ["scripts/graph_stage.py", "build", "--work", args.work, "--task", task, "--lang", "en", "--links", "1", "--graphs", gdir],
+        ["scripts/graph_stage.py", "build", "--work", args.work, "--task", task, "--lang", "en", "--links", "1", "--graphs", graphs_dir],
         0,
     )
     if rc != 0:
         raise RuntimeError(f"graph_stage build failed for {task} (rc={rc})")
-    log(f"[{task}] Built original + upgraded graphs in {sec:.1f}s")
+    log(f"[{task}] Built original + upgraded graphs in {sec:.1f}s -> {graphs_dir}")
     return orig_pt, upg_pt
 
 
@@ -943,6 +1082,15 @@ def run_real_gpu_bench(args, questions: List[Dict[str, Any]], frozen_bundle: Dic
     records = test_ctx["case_records"][:n_bench]
     bench_spec_path = os.path.join(args.work, "bench_spec.json")
     bench_out_path = os.path.join(args.work, "real_gpu_bench.json")
+    if os.path.exists(bench_out_path):
+        try:
+            existing = read_json(bench_out_path)
+            if isinstance(existing, dict) and "error" not in existing and existing.get("n_bench_questions") == len(records):
+                log(f"[{task}] Reusing existing real_gpu_bench.json (n={len(records)})")
+                return existing
+        except Exception:
+            pass
+
     frozen_agents = list(frozen_bundle["main_cascade"]["chosen"]["pool_agents"])
     frozen_bbs = sorted({parse_bb_role(a)[0] for a in frozen_agents})
 
@@ -980,6 +1128,12 @@ qids = [r["qid"] for r in records]
 frozen_sel = {r["qid"]: set(r["selected_agents"]) for r in records}
 all_24 = [agent_id(b, s) for b in BASE_LLMS for s in SETTINGS]
 
+def _write_json_atomic(obj, path):
+    tmp = f"{path}.tmp{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as fp:
+        json.dump(obj, fp, indent=2)
+    os.replace(tmp, path)
+
 def _stats(vals):
     if not vals: return {"mean": 0.0, "median": 0.0, "p95": 0.0}
     sv = sorted(float(v) for v in vals)
@@ -1001,6 +1155,31 @@ kg_llm24_pt_tok = [0] * n_q
 per_model_vram = {}
 
 for bb in BASE_LLMS:
+    partial_path = os.path.join(work, f"bench_partial_{bb}.json")
+    if os.path.exists(partial_path):
+        try:
+            part = json.load(open(partial_path, encoding="utf-8"))
+            if part.get("qids") == qids and part.get("backbone") == bb:
+                for i in range(n_q):
+                    base_qa_sec[i] += float(part["base_qa_sec"][i])
+                    base_pt_tok[i] += int(part["base_pt_tok"][i])
+                    base_read_tok[i] += int(part["base_read_tok"][i])
+                    base_new_tok[i] += int(part["base_new_tok"][i])
+                    comp_qa_sec[i] += float(part["comp_qa_sec"][i])
+                    comp_pt_tok[i] += int(part["comp_pt_tok"][i])
+                    comp_read_tok[i] += int(part["comp_read_tok"][i])
+                    comp_new_tok[i] += int(part["comp_new_tok"][i])
+                    if bb == "qwen2p5_3b" and "kg_llm24_sec" in part:
+                        kg_llm24_sec[i] = float(part["kg_llm24_sec"][i])
+                        kg_llm24_pt_tok[i] = int(part["kg_llm24_pt_tok"][i])
+                        kg_llm24_read_tok[i] = int(part["kg_llm24_read_tok"][i])
+                        kg_llm24_new_tok[i] = int(part["kg_llm24_new_tok"][i])
+                per_model_vram[bb] = part["per_model_vram"]
+                print(f"[real_bench] Reused partial checkpoint for {bb} ({n_q} qids)", flush=True)
+                continue
+        except Exception as e:
+            print(f"[real_bench] Ignoring corrupt partial checkpoint for {bb}: {e}", flush=True)
+
     gc.collect(); torch.cuda.empty_cache(); torch.cuda.reset_peak_memory_stats(0)
     t_boot = time.time()
     engine = BatchEngine(str(LLMS[bb]["hf"]), device="cuda:0", **LLMS[bb]["engine"])
@@ -1013,6 +1192,19 @@ for bb in BASE_LLMS:
     engine.generate([w_reqs[0][2]], [w_reqs[0][3]], max_new=int(cfg_d["max_tokens"]["en"]), stops=cfg_d["stop"], temperature=0.3)
     torch.cuda.synchronize(0)
 
+    bb_base_sec = [0.0] * n_q
+    bb_base_pt = [0] * n_q
+    bb_base_read = [0] * n_q
+    bb_base_new = [0] * n_q
+    bb_comp_sec = [0.0] * n_q
+    bb_comp_pt = [0] * n_q
+    bb_comp_read = [0] * n_q
+    bb_comp_new = [0] * n_q
+    bb_kg_sec = [0.0] * n_q
+    bb_kg_pt = [0] * n_q
+    bb_kg_read = [0] * n_q
+    bb_kg_new = [0] * n_q
+
     for i, qid in enumerate(qids):
         # Baseline: all 6 settings of this backbone for question i (online, single question)
         b_chunk = {"task": task, "kind": "direct", "view": view, "lang": "en", "items": [(qid, s) for s in SETTINGS]}
@@ -1021,11 +1213,10 @@ for bb in BASE_LLMS:
         t0 = time.perf_counter()
         b_rep = engine.generate([r[2] for r in b_reqs], [r[3] for r in b_reqs], max_new=int(cfg_d["max_tokens"]["en"]), stops=cfg_d["stop"], temperature=0.3)
         torch.cuda.synchronize(0)
-        dt = time.perf_counter() - t0
-        base_qa_sec[i] += dt
-        base_pt_tok[i] += sum(r.prompt_tokens for r in b_rep)
-        base_read_tok[i] += sum(r.read_tokens for r in b_rep)
-        base_new_tok[i] += sum(r.new_tokens for r in b_rep)
+        bb_base_sec[i] = time.perf_counter() - t0
+        bb_base_pt[i] = sum(r.prompt_tokens for r in b_rep)
+        bb_base_read[i] = sum(r.read_tokens for r in b_rep)
+        bb_base_new[i] = sum(r.new_tokens for r in b_rep)
 
         # Frozen compressed: ONLY the exact settings invoked by cascade for question i
         sel_settings = [s for s in SETTINGS if agent_id(bb, s) in frozen_sel[qid]]
@@ -1036,11 +1227,10 @@ for bb in BASE_LLMS:
             t0 = time.perf_counter()
             c_rep = engine.generate([r[2] for r in c_reqs], [r[3] for r in c_reqs], max_new=int(cfg_d["max_tokens"]["en"]), stops=cfg_d["stop"], temperature=0.3)
             torch.cuda.synchronize(0)
-            dt_c = time.perf_counter() - t0
-            comp_qa_sec[i] += dt_c
-            comp_pt_tok[i] += sum(r.prompt_tokens for r in c_rep)
-            comp_read_tok[i] += sum(r.read_tokens for r in c_rep)
-            comp_new_tok[i] += sum(r.new_tokens for r in c_rep)
+            bb_comp_sec[i] = time.perf_counter() - t0
+            bb_comp_pt[i] = sum(r.prompt_tokens for r in c_rep)
+            bb_comp_read[i] = sum(r.read_tokens for r in c_rep)
+            bb_comp_new[i] = sum(r.new_tokens for r in c_rep)
 
     # For qwen2p5_3b, also time real KG-LLM-24 link generation (24 calls per question, online)
     if bb == "qwen2p5_3b":
@@ -1052,16 +1242,54 @@ for bb in BASE_LLMS:
             t0 = time.perf_counter()
             l_rep = engine.generate([r[2] for r in l_reqs], [r[3] for r in l_reqs], max_new=int(cfg_l["max_tokens"]["en"]), stops=cfg_l["stop"], temperature=0.0)
             torch.cuda.synchronize(0)
-            kg_llm24_sec[i] = time.perf_counter() - t0
-            kg_llm24_pt_tok[i] = sum(r.prompt_tokens for r in l_rep)
-            kg_llm24_read_tok[i] = sum(r.read_tokens for r in l_rep)
-            kg_llm24_new_tok[i] = sum(r.new_tokens for r in l_rep)
+            bb_kg_sec[i] = time.perf_counter() - t0
+            bb_kg_pt[i] = sum(r.prompt_tokens for r in l_rep)
+            bb_kg_read[i] = sum(r.read_tokens for r in l_rep)
+            bb_kg_new[i] = sum(r.new_tokens for r in l_rep)
 
-    per_model_vram[bb] = {
+    bb_vram = {
         "boot_sec": round(boot_sec, 2),
         "peak_allocated_gib": round(torch.cuda.max_memory_allocated(0) / (2**30), 3),
         "peak_reserved_gib": round(torch.cuda.max_memory_reserved(0) / (2**30), 3),
     }
+    part_payload = {
+        "backbone": bb,
+        "qids": qids,
+        "base_qa_sec": bb_base_sec,
+        "base_pt_tok": bb_base_pt,
+        "base_read_tok": bb_base_read,
+        "base_new_tok": bb_base_new,
+        "comp_qa_sec": bb_comp_sec,
+        "comp_pt_tok": bb_comp_pt,
+        "comp_read_tok": bb_comp_read,
+        "comp_new_tok": bb_comp_new,
+        "per_model_vram": bb_vram,
+    }
+    if bb == "qwen2p5_3b":
+        part_payload.update({
+            "kg_llm24_sec": bb_kg_sec,
+            "kg_llm24_pt_tok": bb_kg_pt,
+            "kg_llm24_read_tok": bb_kg_read,
+            "kg_llm24_new_tok": bb_kg_new,
+        })
+    _write_json_atomic(part_payload, partial_path)
+    print(f"[real_bench] Saved partial checkpoint -> {partial_path}", flush=True)
+
+    for i in range(n_q):
+        base_qa_sec[i] += bb_base_sec[i]
+        base_pt_tok[i] += bb_base_pt[i]
+        base_read_tok[i] += bb_base_read[i]
+        base_new_tok[i] += bb_base_new[i]
+        comp_qa_sec[i] += bb_comp_sec[i]
+        comp_pt_tok[i] += bb_comp_pt[i]
+        comp_read_tok[i] += bb_comp_read[i]
+        comp_new_tok[i] += bb_comp_new[i]
+        if bb == "qwen2p5_3b":
+            kg_llm24_sec[i] = bb_kg_sec[i]
+            kg_llm24_pt_tok[i] = bb_kg_pt[i]
+            kg_llm24_read_tok[i] = bb_kg_read[i]
+            kg_llm24_new_tok[i] = bb_kg_new[i]
+    per_model_vram[bb] = bb_vram
     del engine, builder
     gc.collect(); torch.cuda.empty_cache()
 
@@ -1125,7 +1353,7 @@ out = {
     "speedup_total_mean": round(statistics.mean(base_total_sec) / max(statistics.mean(comp_total_sec), 1e-6), 3),
     "read_token_reduction_pct": round((1.0 - statistics.mean(comp_read_tok) / max(statistics.mean([base_read_tok[i] + kg_llm24_read_tok[i] for i in range(n_q)]), 1.0)) * 100.0, 2),
 }
-json.dump(out, open(SPEC["out_path"], "w", encoding="utf-8"), indent=2)
+_write_json_atomic(out, SPEC["out_path"])
 print("[real_bench] DONE:", json.dumps(out, indent=2))
 ''')
 
@@ -1148,6 +1376,8 @@ def main() -> None:
     p.add_argument("--task", choices=["hotpotqa", "newsqa"], required=True)
     p.add_argument("--mode", choices=["TEST", "FULL"], default="TEST")
     p.add_argument("--work", default="/tmp/res_v2")
+    p.add_argument("--graphs_dir", default="")
+    p.add_argument("--resume_from", default="")
     p.add_argument("--gpus", type=int, default=2)
     p.add_argument("--n_train", type=int, default=500)
     p.add_argument("--n_val", type=int, default=200)
@@ -1155,18 +1385,67 @@ def main() -> None:
     p.add_argument("--n_bench", type=int, default=100)
     p.add_argument("--margin", type=float, default=NON_INFERIORITY_MARGIN_F1)
     p.add_argument("--seeds", type=int, default=3)
-    p.add_argument("--hours", type=float, default=10.5)
+    p.add_argument("--hours", type=float, default=10.0)
     p.add_argument("--skip_bench", type=int, default=0)
     args = p.parse_args()
 
     os.makedirs(args.work, exist_ok=True)
+    hard_deadline = T0 + float(args.hours) * 3600.0
+    graphs_dir = args.graphs_dir or os.path.join(args.work, "graphs")
+
+    if args.resume_from:
+        restore_from_resume(args.resume_from, args.work)
+
+    _write_status(args.work, "RUNNING", False, task=args.task, mode=args.mode)
     questions = prepare_splits(args)
-    run_extract_and_llm(args, questions)
-    orig_pt, upg_pt = run_build_graphs(args)
-    telemetry, answers, tok_stats = load_measured_timings_and_answers(args.work, args.task, questions)
-    write_json(telemetry, os.path.join(args.work, "measured_telemetry.json"))
-    frozen_bundle, test_results, test_ctx = train_freeze_and_test(args, questions, orig_pt, upg_pt, telemetry, answers, tok_stats)
+
+    s2_done, s2_stats = run_extract_and_llm(args, questions, hard_deadline)
+    if not s2_done:
+        _write_status(args.work, "PAUSED_STAGE2_LLM", False, task=args.task, mode=args.mode, **s2_stats)
+        log(f"[{args.task}] PAUSED SAFELY FOR RESUME after Stage 2 (remaining_chunks={s2_stats['remaining_chunks']}, extract_done={s2_stats['extract_done']}). Mount this output on the next run!")
+        return
+
+    frozen_path = os.path.join(args.work, "frozen_config.json")
+    test_path = os.path.join(args.work, "test_results.json")
+    tel_path = os.path.join(args.work, "measured_telemetry.json")
+
+    if os.path.exists(frozen_path) and os.path.exists(test_path):
+        log(f"[{args.task}] Reusing saved frozen_config.json & test_results.json; skipping Stages 3-5.")
+        frozen_bundle = read_json(frozen_path)
+        test_results = read_json(test_path)
+        if os.path.exists(tel_path):
+            telemetry = read_json(tel_path)
+        else:
+            telemetry, _, _ = load_measured_timings_and_answers(args.work, args.task, questions)
+            write_json(telemetry, tel_path)
+        test_ctx = {"case_records": test_results.get("case_records_seed0", [])}
+    else:
+        if args.mode == "FULL" and (hard_deadline - time.time()) < 1500.0:
+            _write_status(args.work, "PAUSED_BEFORE_STAGE_3", False, task=args.task, mode=args.mode)
+            log(f"[{args.task}] PAUSED SAFELY FOR RESUME before Stage 3 (build_graphs); <25m remaining.")
+            return
+        orig_pt, upg_pt = run_build_graphs(args, graphs_dir)
+        telemetry, answers, tok_stats = load_measured_timings_and_answers(args.work, args.task, questions)
+        write_json(telemetry, tel_path)
+        if args.mode == "FULL" and (hard_deadline - time.time()) < 1500.0:
+            _write_status(args.work, "PAUSED_BEFORE_STAGE_4", False, task=args.task, mode=args.mode)
+            log(f"[{args.task}] PAUSED SAFELY FOR RESUME before Stage 4 (train/freeze/test); <25m remaining.")
+            return
+        frozen_bundle, test_results, test_ctx = train_freeze_and_test(args, questions, orig_pt, upg_pt, telemetry, answers, tok_stats)
+
     if not args.skip_bench:
+        bench_out_path = os.path.join(args.work, "real_gpu_bench.json")
+        bench_ok = False
+        if os.path.exists(bench_out_path):
+            try:
+                existing_b = read_json(bench_out_path)
+                bench_ok = isinstance(existing_b, dict) and "error" not in existing_b
+            except Exception:
+                bench_ok = False
+        if not bench_ok and args.mode == "FULL" and (hard_deadline - time.time()) < 2700.0:
+            _write_status(args.work, "PAUSED_BEFORE_STAGE_6", False, task=args.task, mode=args.mode)
+            log(f"[{args.task}] PAUSED SAFELY FOR RESUME before Stage 6 (real_gpu_bench); <45m remaining.")
+            return
         run_real_gpu_bench(args, questions, frozen_bundle, test_ctx, telemetry)
 
     # Generate single-task report + LaTeX + plots
@@ -1176,6 +1455,7 @@ def main() -> None:
          "--task_dirs", f"{args.task}={args.work}", "--out_dir", rep_dir],
         check=True,
     )
+    _write_status(args.work, "COMPLETED", True, task=args.task, mode=args.mode, report_dir=rep_dir)
     log(f"[{args.task}] ALL STAGES COMPLETE in {(time.time() - T0) / 60:.1f} min -> {rep_dir}")
 
 
