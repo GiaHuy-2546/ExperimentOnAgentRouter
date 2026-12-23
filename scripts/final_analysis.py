@@ -37,13 +37,15 @@ ORDER = ("hotpotqa", "newsqa", "vimqa", "viquad")
 
 
 def find_runs(roots):
-    out = {}
+    """Folder and mode of every dataset. FULL comes before TEST, and a run with repaired answers before the run it repairs."""
+    out, rank = {}, {}
     for root in roots:
         for path in sorted(glob.glob(os.path.join(root, "**", "run.json"), recursive=True)):
             info, folder = read_json(path), os.path.dirname(path)
+            new = (info["mode"] == "FULL", bool(info.get("redo")))
             for t in info["tasks"]:
-                if t not in out or info["mode"] == "FULL":
-                    out[t] = (folder, info["mode"])
+                if t not in out or new >= rank[t]:
+                    out[t], rank[t] = (folder, info["mode"]), new
     return out
 
 

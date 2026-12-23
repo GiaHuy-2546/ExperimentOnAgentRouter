@@ -36,7 +36,8 @@ T0 = time.time()
 # --------------------------------------------------------------------------------------------------
 # What is compared
 # --------------------------------------------------------------------------------------------------
-RUNS = {"hotpotqa": ["hotpotqa"], "vimqa": ["vimqa"], "single": ["newsqa", "viquad"]}
+RUNS = {"hotpotqa": ["hotpotqa"], "vimqa": ["vimqa"], "single": ["newsqa", "viquad"],
+        "vi_reasoning": ["vimqa", "viquad"]}                 # run 2 and the ViQuAD half of run 3 with a repaired prompt, see --reuse
 EN_SPLITS = [("train", 0, 500), ("validation", 0, 200)]
 VI_SPLITS = [("train", 0, 500), ("validation", 0, 100), ("test", 0, 100)]
 LEAN = ("raw", REASON)
@@ -124,6 +125,7 @@ class Run:
         self.side = args.gpus - 1                            # GPU that also runs the entity extraction, None when that is done
         self.todo_build = list(self.tasks)
         self.extracted, self.built, self.table_done = set(), set(), set()
+        self.has_extract = set()                             # datasets whose entities come from an earlier run
         self.no_graph = set()                                # datasets whose graphs failed: votes are still scored, routers are not
         self.busy = Counter()                                # running LLM processes per model
         self.boots = Counter()
@@ -191,6 +193,43 @@ class Run:
         if self.have:
             log(f"{len(self.have)} answers found from an earlier run, they are not computed again")
 
+    def reuse(self, task):
+        """Take over what a finished run already has for this dataset, except the kind of answers that is asked again."""
+        mine = {q["qid"]: q for q in self.questions[task]}
+        found = [p for root in self.a.reuse for p in sorted(glob.glob(os.path.join(root, "**", task, "questions.json"), recursive=True))]
+        if not found:
+            sys.exit(f"Không tìm thấy kết quả cũ của {task} trong {self.a.reuse}. Hãy gắn output của run trước rồi chạy lại")
+        old = os.path.dirname(os.path.dirname(found[0]))
+        with open(found[0], encoding="utf-8") as f:
+            before = {q["qid"]: q for q in json.load(f)}
+        # An old answer only counts when the agents read exactly the same text.
+        same = {i for i, q in mine.items() if i in before and before[i]["views"] == q["views"] and before[i]["context"] == q["context"]}
+        if len(same) < 0.97 * len(mine):
+            sys.exit(f"{task}: chỉ {len(same)}/{len(mine)} câu hỏi trùng với run cũ ở {old}, không dùng lại được")
+        key = lambda r: (r["task"], r["qid"], r["llm"], r["set"], r["view"], r["kind"])
+        n = 0
+        with open(os.path.join(self.work, "answers", f"reused_{task}.jsonl"), "a", encoding="utf-8") as out:
+            for path in sorted(glob.glob(os.path.join(old, "answers", "*.jsonl"))):
+                with open(path, encoding="utf-8") as f:
+                    for line in f:
+                        r = json.loads(line)
+                        if r["task"] == task and r["kind"] != self.a.redo and r["qid"] in same and key(r) not in self.have:
+                            self.have.add(key(r))
+                            out.write(line)
+                            n += 1
+        timing = os.path.join(old, "llm_timing.jsonl")
+        if n and os.path.exists(timing):                     # n is 0 when this run itself was interrupted and started again
+            with open(timing, encoding="utf-8") as f, open(os.path.join(self.work, "llm_timing.jsonl"), "a", encoding="utf-8") as out:
+                out.writelines(line for line in f if json.loads(line)["task"] == task and json.loads(line)["kind"] != self.a.redo)
+        extract = os.path.join(old, task, "extract.json")
+        if os.path.exists(extract) and not TASKS[task]["links"]:
+            with open(extract, encoding="utf-8") as f:
+                entities = json.load(f)
+            if set(mine) <= same & set(entities):
+                write_json({i: entities[i] for i in mine}, os.path.join(self.work, task, "extract.json"))
+                self.has_extract.add(task)
+        log(f"{task}: {n} answers{' and the entities' if task in self.has_extract else ''} taken from {old}, only '{self.a.redo}' is asked again")
+
     def chunks(self, llm=None, state="json"):
         return sorted(glob.glob(os.path.join(self.work, "jobs", llm or "*", f"*.{state}")))
 
@@ -243,6 +282,10 @@ class Run:
 
     def job_extract(self, task, gpu):
         cfg = TASKS[task]
+        if task in self.has_extract:
+            with self.lock:
+                self.extracted.add(task)
+            return
         rc, sec = self.sh(f"extract_{task}", ["scripts/graph_stage.py", "extract", "--work", self.work, "--task", task,
                                               "--lang", cfg["lang"], "--links", int(cfg["links"])], gpu)
         if rc:
@@ -427,8 +470,11 @@ class Run:
             t.start()
         for task in self.tasks:
             self.questions[task] = prepare(task, self.a.mode, self.work, self.a.test_n)
+            if self.a.reuse:
+                self.reuse(task)
             self.plan_answers(task)
-        write_json({"run": self.a.run, "mode": self.a.mode, "tasks": self.tasks, "seeds": 1 if self.test else self.a.seeds}, os.path.join(self.work, "run.json"))
+        write_json({"run": self.a.run, "mode": self.a.mode, "tasks": self.tasks, "seeds": 1 if self.test else self.a.seeds,
+                    "redo": self.a.redo if self.a.reuse else ""}, os.path.join(self.work, "run.json"))
         threading.Thread(target=self.extract_all, args=(self.side,), daemon=True).start()
         slots = [threading.Thread(target=self.slot, args=(g,)) for g in range(self.a.gpus)]
         for s in slots:
@@ -454,6 +500,8 @@ if __name__ == "__main__":
     p.add_argument("--seeds", type=int, default=3)
     p.add_argument("--gpus", type=int, default=2)
     p.add_argument("--trainers", type=int, default=2, help="Router training processes per GPU")
+    p.add_argument("--reuse", nargs="*", default=[], help="Folders with the output of finished runs whose answers are taken over")
+    p.add_argument("--redo", default=REASON, help="With --reuse: the kind of answers that is asked again")
     p.add_argument("--test_n", type=int, default=4, help="Questions of a TEST run, the longest passages come on top")
     a = p.parse_args()
     a.work = a.work or f"/kaggle/working/{a.run}"

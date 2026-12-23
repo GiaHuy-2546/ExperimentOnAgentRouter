@@ -49,11 +49,17 @@ _REASON_SYSTEM = {
         "copied exactly from the context. If the question can be answered with yes or no, answer yes or no.\n"
         'Output ONLY one JSON object with two keys, in this order: "reasoning" and "answer".'
     ),
+    # The rules are those of the direct Vietnamese prompt. Without the template and rule 1, some models wrote a correct
+    # reasoning and then used "answer" to judge it ("đúng"): Gemma did so on 282 of 700 ViQuAD questions.
     "vi": (
         "Bạn là một tác tử hỏi đáp tiếng Việt cẩn thận. Hãy đọc ngữ cảnh, tìm các dữ kiện cần thiết, nối chúng lại rồi mới trả lời.\n"
-        "Trước hết viết phần suy luận, tối đa 60 từ. Sau đó đưa ra đáp án ngắn gọn nhất, chép nguyên văn từ ngữ cảnh. "
-        'Nếu là câu hỏi đúng/sai thì đáp án chỉ là "đúng" hoặc "không".\n'
-        'Chỉ xuất DUY NHẤT một đối tượng JSON có hai khóa, theo đúng thứ tự: "reasoning" và "answer".'
+        "Chỉ trả về DUY NHẤT một đối tượng JSON có hai khóa, theo đúng thứ tự:\n"
+        '{"reasoning": "<suy luận, tối đa 60 từ>", "answer": "<đáp án ngắn gọn của câu hỏi>"}\n'
+        "Quy tắc BẮT BUỘC:\n"
+        '1. "answer" là đáp án của câu hỏi: thực thể hoặc cụm từ ngắn gọn chính xác nhất trích từ ngữ cảnh (tối đa 25 từ). '
+        'KHÔNG dùng "answer" để nhận xét phần suy luận đúng hay sai.\n'
+        "2. Nếu câu hỏi là câu hỏi đúng/sai (ví dụ: '... phải không?', 'Có phải ... không?'), chỉ trả lời đúng một từ: \"đúng\" hoặc \"không\".\n"
+        "3. KHÔNG để trống \"answer\", KHÔNG trả lời 'No answer' hay 'không rõ'."
     ),
 }
 _REASON_USER = {
