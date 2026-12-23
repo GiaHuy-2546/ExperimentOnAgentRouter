@@ -1,0 +1,412 @@
+{
+  "seeds": [
+    42,
+    123,
+    2024,
+    7,
+    99
+  ],
+  "benchmark_0_normal_test": {
+    "Static Baseline (Frozen)": {
+      "top1_f1": {
+        "mean": 0.4996,
+        "std": 0.0
+      },
+      "top3_f1": {
+        "mean": 0.4896,
+        "std": 0.0
+      },
+      "top3_em": {
+        "mean": 0.36,
+        "std": 0.0
+      }
+    },
+    "kg_abstract Memory (Offline Static)": {
+      "top1_f1": {
+        "mean": 0.4981,
+        "std": 0.0
+      },
+      "top3_f1": {
+        "mean": 0.4896,
+        "std": 0.0
+      },
+      "top3_em": {
+        "mean": 0.36,
+        "std": 0.0
+      }
+    },
+    "Track3 KG Memory Online (Oracle)": {
+      "top1_f1": {
+        "mean": 0.5042,
+        "std": 0.0195
+      },
+      "top3_f1": {
+        "mean": 0.5196,
+        "std": 0.0116
+      },
+      "top3_em": {
+        "mean": 0.394,
+        "std": 0.0102
+      }
+    },
+    "Track3 KG Memory Online (Label-Free)": {
+      "top1_f1": {
+        "mean": 0.4833,
+        "std": 0.0199
+      },
+      "top3_f1": {
+        "mean": 0.4896,
+        "std": 0.0
+      },
+      "top3_em": {
+        "mean": 0.36,
+        "std": 0.0
+      }
+    }
+  },
+  "stress_test_1_cold_start": {
+    "cold_agents": [
+      "BACKBONE::phi3p5_mini::AGENT::raw",
+      "BACKBONE::phi3p5_mini::AGENT::mad",
+      "BACKBONE::phi3p5_mini::AGENT::cot",
+      "BACKBONE::phi3p5_mini::AGENT::react_reflect"
+    ],
+    "seeds": [
+      42,
+      123,
+      2024,
+      7,
+      99
+    ],
+    "methods": {
+      "Static AgentRouter (Frozen)": {
+        "cum_f1": {
+          "mean": 0.508,
+          "std": 0.0
+        },
+        "last50_f1": {
+          "mean": 0.467,
+          "std": 0.0776
+        },
+        "cum_regret": {
+          "mean": 43.2381,
+          "std": 0.0
+        },
+        "new_agent_picks": {
+          "mean": 0.0,
+          "std": 0.0
+        }
+      },
+      "Online SGD Router": {
+        "cum_f1": {
+          "mean": 0.4823,
+          "std": 0.013
+        },
+        "last50_f1": {
+          "mean": 0.4419,
+          "std": 0.0696
+        },
+        "cum_regret": {
+          "mean": 48.3623,
+          "std": 2.6067
+        },
+        "new_agent_picks": {
+          "mean": 57.8,
+          "std": 9.7036
+        }
+      },
+      "Flat LinUCB (Text-Only, No KG)": {
+        "cum_f1": {
+          "mean": 0.5029,
+          "std": 0.0143
+        },
+        "last50_f1": {
+          "mean": 0.4713,
+          "std": 0.0984
+        },
+        "cum_regret": {
+          "mean": 44.2535,
+          "std": 2.8602
+        },
+        "new_agent_picks": {
+          "mean": 4.0,
+          "std": 8.0
+        }
+      },
+      "Track3 KG Memory (Oracle + Micro-Probe)": {
+        "cum_f1": {
+          "mean": 0.5237,
+          "std": 0.0152
+        },
+        "last50_f1": {
+          "mean": 0.492,
+          "std": 0.0629
+        },
+        "cum_regret": {
+          "mean": 40.0945,
+          "std": 3.0382
+        },
+        "new_agent_picks": {
+          "mean": 146.4,
+          "std": 53.121
+        }
+      },
+      "Track3 KG Memory (Label-Free, 0 Gold Labels)": {
+        "cum_f1": {
+          "mean": 0.519,
+          "std": 0.0076
+        },
+        "last50_f1": {
+          "mean": 0.4832,
+          "std": 0.09
+        },
+        "cum_regret": {
+          "mean": 41.0347,
+          "std": 1.5137
+        },
+        "new_agent_picks": {
+          "mean": 200.0,
+          "std": 0.0
+        }
+      }
+    }
+  },
+  "stress_test_2_dropout": {
+    "disabled_agents": [
+      "BACKBONE::phi3p5_mini::AGENT::raw",
+      "BACKBONE::phi3p5_mini::AGENT::mad"
+    ],
+    "dropout_at": 100,
+    "seeds": [
+      42,
+      123,
+      2024,
+      7,
+      99
+    ],
+    "methods": {
+      "Static AgentRouter (Frozen)": {
+        "pre_f1": {
+          "mean": 0.5372,
+          "std": 0.0487
+        },
+        "post_f1": {
+          "mean": 0.0,
+          "std": 0.0
+        },
+        "dead_picks_post": {
+          "mean": 100.0,
+          "std": 0.0
+        },
+        "recovery_queries": {
+          "mean": 100.0,
+          "std": 0.0
+        }
+      },
+      "Online SGD Router": {
+        "pre_f1": {
+          "mean": 0.4875,
+          "std": 0.0509
+        },
+        "post_f1": {
+          "mean": 0.484,
+          "std": 0.0506
+        },
+        "dead_picks_post": {
+          "mean": 2.8,
+          "std": 1.9391
+        },
+        "recovery_queries": {
+          "mean": 3.2,
+          "std": 2.7857
+        }
+      },
+      "Flat LinUCB (Text-Only, No KG)": {
+        "pre_f1": {
+          "mean": 0.4994,
+          "std": 0.0552
+        },
+        "post_f1": {
+          "mean": 0.4021,
+          "std": 0.0801
+        },
+        "dead_picks_post": {
+          "mean": 17.2,
+          "std": 8.4238
+        },
+        "recovery_queries": {
+          "mean": 19.0,
+          "std": 12.9615
+        }
+      },
+      "Track3 KG Memory (Oracle, lambda=0.90)": {
+        "pre_f1": {
+          "mean": 0.5249,
+          "std": 0.034
+        },
+        "post_f1": {
+          "mean": 0.4942,
+          "std": 0.0414
+        },
+        "dead_picks_post": {
+          "mean": 2.2,
+          "std": 0.9798
+        },
+        "recovery_queries": {
+          "mean": 0.6,
+          "std": 1.2
+        }
+      },
+      "Track3 KG Memory (Label-Free, lambda=0.90)": {
+        "pre_f1": {
+          "mean": 0.5131,
+          "std": 0.0494
+        },
+        "post_f1": {
+          "mean": 0.4685,
+          "std": 0.0393
+        },
+        "dead_picks_post": {
+          "mean": 8.0,
+          "std": 1.2649
+        },
+        "recovery_queries": {
+          "mean": 9.0,
+          "std": 3.0332
+        }
+      }
+    }
+  },
+  "ablations": {
+    "decay_ablation": {
+      "lambda=1.00": {
+        "post_f1": {
+          "mean": 0.495,
+          "std": 0.046
+        },
+        "dead_picks_post": {
+          "mean": 2.0,
+          "std": 1.5492
+        },
+        "recovery_queries": {
+          "mean": 0.4,
+          "std": 0.4899
+        }
+      },
+      "lambda=0.98": {
+        "post_f1": {
+          "mean": 0.4774,
+          "std": 0.0701
+        },
+        "dead_picks_post": {
+          "mean": 4.4,
+          "std": 4.9639
+        },
+        "recovery_queries": {
+          "mean": 4.8,
+          "std": 5.4918
+        }
+      },
+      "lambda=0.95": {
+        "post_f1": {
+          "mean": 0.4906,
+          "std": 0.0419
+        },
+        "dead_picks_post": {
+          "mean": 2.8,
+          "std": 2.0396
+        },
+        "recovery_queries": {
+          "mean": 1.8,
+          "std": 2.2271
+        }
+      },
+      "lambda=0.90": {
+        "post_f1": {
+          "mean": 0.4942,
+          "std": 0.0414
+        },
+        "dead_picks_post": {
+          "mean": 2.2,
+          "std": 0.9798
+        },
+        "recovery_queries": {
+          "mean": 0.6,
+          "std": 1.2
+        }
+      },
+      "lambda=0.85": {
+        "post_f1": {
+          "mean": 0.5021,
+          "std": 0.0416
+        },
+        "dead_picks_post": {
+          "mean": 2.4,
+          "std": 1.2
+        },
+        "recovery_queries": {
+          "mean": 2.0,
+          "std": 3.0332
+        }
+      }
+    },
+    "probe_ablation": {
+      "probes=0": {
+        "cum_f1": {
+          "mean": 0.5136,
+          "std": 0.0099
+        },
+        "last50_f1": {
+          "mean": 0.4946,
+          "std": 0.0681
+        },
+        "new_agent_picks": {
+          "mean": 28.0,
+          "std": 18.2757
+        }
+      },
+      "probes=15": {
+        "cum_f1": {
+          "mean": 0.507,
+          "std": 0.02
+        },
+        "last50_f1": {
+          "mean": 0.4546,
+          "std": 0.0604
+        },
+        "new_agent_picks": {
+          "mean": 92.0,
+          "std": 53.0358
+        }
+      },
+      "probes=30": {
+        "cum_f1": {
+          "mean": 0.5237,
+          "std": 0.0152
+        },
+        "last50_f1": {
+          "mean": 0.492,
+          "std": 0.0629
+        },
+        "new_agent_picks": {
+          "mean": 146.4,
+          "std": 53.121
+        }
+      },
+      "probes=50": {
+        "cum_f1": {
+          "mean": 0.5105,
+          "std": 0.0088
+        },
+        "last50_f1": {
+          "mean": 0.469,
+          "std": 0.0958
+        },
+        "new_agent_picks": {
+          "mean": 125.6,
+          "std": 48.1107
+        }
+      }
+    }
+  }
+}
