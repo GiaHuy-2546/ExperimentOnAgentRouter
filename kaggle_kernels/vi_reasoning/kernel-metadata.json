@@ -1,0 +1,22 @@
+{
+  "id": "lmcu000/agentrouter-vi-reasoning",
+  "title": "agentrouter-vi-reasoning",
+  "code_file": "kaggle_vi_reasoning.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "keywords": [
+    "gpu"
+  ],
+  "machine_shape": "NvidiaTeslaT4",
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [
+    "lmcu000/agentrouter-vietnamese-qa",
+    "lmcu000/agentrouter-single-passage"
+  ],
+  "model_sources": []
+}
