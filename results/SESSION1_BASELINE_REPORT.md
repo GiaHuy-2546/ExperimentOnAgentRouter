@@ -62,7 +62,7 @@
 2. **Router Baseline bị under-fitting nặng và hành xử gần giống Majority Vote:**
    - Quan sát `epoch_train_log.jsonl` (10 epochs): `train_loss` hầu như đứng yên (`0.0338 → 0.0320` trên HotpotQA; `0.0330 → 0.0301` trên NewsQA), `train_F1` hầu như không tăng (`0.582 → 0.584` trên HotpotQA) và `val_F1` đạt đỉnh ngay epoch 1–2 rồi dao động nhẹ.
    - Hệ quả: `AgentRouter (K=24)` vượt `val-selected Best Agent` trên cả 2 bộ và vượt `test-best Agent` trên NewsQA (`65.28` vs `63.45`), nhưng lại **ngang/thấp nhẹ so với Majority Vote** (`51.58` vs `51.70` HotpotQA; `65.28` vs `66.36` NewsQA) và **chưa vượt `llama3p2_3b::cot`** trên HotpotQA (`55.47`).
-3. **5 điểm nghẽn kiến trúc cố hữu của code gốc đã giữ nguyên ở Baseline (chi tiết trong `BASELINE_NOTES.md`):**
+3. **5 điểm nghẽn kiến trúc cố hữu của code gốc đã giữ nguyên ở Baseline (chi tiết trong `Docs/old_notes/BASELINE_NOTES.md`):**
    - `embed_nodes()` (`graph_build/pyg_utils.py`): chỉ embed hằng số `"QUESTION::q"` thay vì text câu hỏi thật, và embed ID agent thay vì mô tả role/năng lực; chưa đưa NER type/frequency.
    - `F.kl_div(..., reduction="batchmean")` trên tensor 1D `[24]` (`scripts/AgentTrainer.py`): chia gradient đi **24 lần**, trực tiếp gây ra loss ~`0.03` và router hầu như không học nổi trong 10 epochs.
    - `entity_block` & `relation_block` bị bỏ qua trong `agentrouter_train/llm.py`.
@@ -74,7 +74,7 @@
 ## 3. Tài nguyên Baseline đã chốt & sẵn sàng tái sử dụng cho Phase 2
 
 - **Trong Git repo (`D:\University\Proj\NLP\nlp-agent-router`):**
-  - `BASELINE_NOTES.md` — ranh giới Phase 1 vs Phase 2 & checklist apply Tiếng Việt.
+  - `Docs/old_notes/BASELINE_NOTES.md` — ranh giới Phase 1 vs Phase 2 & checklist apply Tiếng Việt.
   - `results/baseline_s1/hotpotqa_baseline_summary.{md,json}`, `results/baseline_s1/hotpotqa_timings.json`
   - `results/baseline_s1/newsqa_baseline_summary.{md,json}`, `results/baseline_s1/newsqa_timings.json`
 - **Kaggle Dataset (private, sẵn sàng mount vào notebook Phase 2):**

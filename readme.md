@@ -1,68 +1,55 @@
-# AgentRouter (2B–3.8B Adaptation)
+# AgentRouter với LLM nhỏ và hệ thống QA hai agent (LM01)
 
-Kho mã nguồn cài đặt và thử nghiệm cho đề tài **LM01**: *Integrating Knowledge Graphs and Large Language Models in Agent Routing for Collaborative Question Answering Systems* (dựa trên bài báo **AgentRouter**, ACL 2026).
+Đề tài **LM01**: *Integrating Knowledge Graphs and Large Language Models in Agent Routing for Collaborative Question Answering Systems*, dựa trên bài báo [AgentRouter, ACL 2026](Docs/2026.acl-long.33.pdf).
 
-Phiên bản này được cấu hình lại để chạy gọn nhẹ và miễn phí trên **Kaggle GPU (T4 / T4 x2)** thông qua **vLLM OpenAI-compatible server**, thay thế 4 LLM backbone lớn bằng **4 mô hình 2B–3.8B** đa dạng họ mô hình:
+Repo gồm hai phần:
 
-| Backbone ID | HuggingFace Model | Tham số |
-| :--- | :--- | :---: |
-| `qwen2p5_3b` | `Qwen/Qwen2.5-3B-Instruct` | 3B |
-| `llama3p2_3b` | `meta-llama/Llama-3.2-3B-Instruct` | 3B |
-| `gemma2_2b` | `google/gemma-2-2b-it` | 2B |
-| `phi3p5_mini` | `microsoft/Phi-3.5-mini-instruct` | 3.8B |
+- **Đối thủ:** AgentRouter chạy lại với bốn LLM 2 đến 4 tỉ tham số, và các baseline đơn giản hơn.
+- **Hệ thống mới (đang làm):** hai agent trả lời độc lập. Nếu khác nhau, KG tìm câu bằng chứng cho từng đáp án, hai agent xem đáp án của nhau rồi giữ hoặc sửa.
 
-Kết hợp với **6 chiến lược tác tử** (`raw`, `cot`, `sc`, `mad`, `react_reflect`, `summary`) tạo thành **24 agent** trong [prompts/roles.json](prompts/roles.json).
+Đánh giá trên HotpotQA và ViMQA (chính), NewsQA và ViQuAD (phụ).
 
----
+## Đang ở đâu
 
-## Cấu trúc thư mục
+| | Đề luyện (để thiết kế) | Đề thi (để kết luận) |
+| :-- | :-- | :-- |
+| **Đối thủ** | Xong, trừ Qwen3.5-9B | Cần chạy: Cũ 1, 2a, 2b, 3, 4 |
+| **Hệ thống mới** | Đang viết code (Mới 1) | Sau khi chốt hệ thống (Mới 2) |
 
-* `graph_build/` — Trích xuất thực thể & quan hệ phụ thuộc (spaCy), dựng đồ thị tri thức dị thể (`HeteroData`)
-* `agentrouter_train/` — Kiến trúc `RouterGNN` (`HGTConv`), hàm loss KL, tiện ích LLM & đánh giá EM/F1
-* `prompts/` — Cấu hình 24 agent (`roles.json`) và `type_vocab` theo từng bộ dữ liệu
-* `scripts/` — Các script chạy chính:
-  * `build_graph_all.py`: Xây dựng đồ thị JSON & `.pt` (hỗ trợ `--overwrite` và `--llm_model`)
-  * `enrich_question_type.py` & `enrich_question_type_llm.py`: Gán nhãn `question type` (không rò rỉ đáp án)
-  * `reembed_json_to_pt.py`: Embed BERT và đóng gói `.pt` kèm `question_type`
-  * `precompute_cache.py`: Sinh cache câu trả lời theo từng backbone (hỗ trợ `--retry_bad` và báo cáo health-check)
-  * `hf_openai_server.py`: Server OpenAI-compatible cho Gemma 2 trên T4 (hỗ trợ JSON schema prefill + multi-GPU)
-  * `train_router.py` & `AgentTrainer.py`: Huấn luyện (`--seed`, `--shuffle`, `--cache_path`) và đánh giá `RouterGNN`
-  * `eval_baselines.py`: Tính 5 mốc đối chứng (`Average`, `Majority Vote`, `Best LLM`, `Best Agent`, `Oracle`) và tổng hợp `mean ± std` nhiều seed
-* `kaggle_baseline.ipynb` — Notebook chạy mốc **Baseline hoàn chỉnh** end-to-end trên Kaggle (khuyến nghị)
-* `BASELINE_NOTES.md` — Tóm tắt thay đổi Baseline và ranh giới cho pha Upgrade / Apply Tiếng Việt
+**Muốn chạy giúp phần Cũ:** đọc [Docs/RUN_GUIDE.md](Docs/RUN_GUIDE.md).
 
----
+## Bản đồ repo
 
-## Cài đặt môi trường Local (`.venv`)
+| Thư mục | Nội dung |
+| :-- | :-- |
+| `agentrouter_train/` | Engine chạy LLM theo lô, prompt, cách đọc đoạn văn, router, bộ chấm đáp án |
+| `graph_build/` | Nạp dữ liệu, trích thực thể, dựng KG |
+| `prompts/` | 24 agent (4 LLM × 6 prompt), bản tiếng Anh và tiếng Việt |
+| `scripts/` | Các chương trình chạy, xem bảng dưới |
+| `kaggle_kernels/cu/` | Notebook đang dùng |
+| `kaggle_kernels/finished/` | Notebook đã chạy xong, giữ để tra cứu |
+| `results/` | Báo cáo baseline đầu tiên |
+| `ContinualLearning/`, `kg_abstract/` | Hướng phát triển: học liên tục và bộ nhớ motif KG |
+| `Docs/` | Đề bài, bài báo, hướng dẫn chạy, ghi chú cũ |
 
-Môi trường ảo đã được tạo tại `.venv/`. Kích hoạt và cài đặt thư viện:
+| Chương trình | Việc |
+| :-- | :-- |
+| `scripts/run_confirm.py` | Cũ 1, 2a, 2b, 4: đáp án của 24 agent, đáp án suy luận, KG trên đề thi |
+| `scripts/run_big_llm.py` | Cũ 3: một LLM 9B, một lần gọi mỗi câu |
+| `scripts/run_upgrade.py` | Các run trên đề luyện, đã xong |
+| `scripts/upgrade_report.py`, `scripts/final_analysis.py` | Báo cáo của các run trên |
 
-```powershell
-# Windows PowerShell
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-pip install torch_geometric
+Code của đề luyện đóng băng ở commit `d6ccb9d`.
+
+## Dữ liệu
+
+Đáp án LLM, KG và router đã chạy nằm trong một Kaggle dataset riêng tư của nhóm, vì có kèm bài đọc và đáp án chuẩn. Repo chỉ giữ mã băm và số dòng của các câu trong đề thi (`scripts/confirm_questions.json`).
+
+## Cài trên máy
+
+```bash
+pip install -r requirements.txt torch_geometric
 python -m spacy download en_core_web_trf
 ```
 
----
-
-## Chạy nhanh trên Kaggle (T4 x2, limit 12h)
-
-1. Đẩy repo lên GitHub (file `.gitignore` đã loại trừ `.venv/`, `data/`, `runs/`, `*.pt`, `*.jsonl`).
-2. Mở hoặc push notebook [kaggle_baseline.ipynb](kaggle_baseline.ipynb) lên Kaggle (bật GPU **T4 x2** và **Internet**):
-   * **Bước xác thực (`RUN_MODE = "TEST"`, ~12–18 phút):** Chạy thử 20 mẫu (12 train / 4 val / 4 test), 2 seeds, đủ cả 4 backbone để kiểm tra 0 lỗi và xem bảng dự phóng ETA thực tế cho `FULL`.
-   * **Bước chạy chính thức (`RUN_MODE = "FULL"`):** Khuyến nghị chạy **2 datasets/session 12h** (~5–6 giờ/session): Session 1 `["hotpotqa", "newsqa"]`, Session 2 `["2wiki", "triviaqa"]`.
-   * Pipeline tối ưu cho T4 x2: spaCy GPU pre-extract $\rightarrow$ vLLM **DP=2** (`cuda:0:8000` & `cuda:1:8001`, `--enable-prefix-caching`) $\rightarrow$ Gemma 2 micro-batch 2 GPU (`hf_openai_server.py`) $\rightarrow$ chunked cache precompute $\rightarrow$ 3-seed training + single-pass `K=1..24` $\rightarrow$ `eval_baselines.py`.
-
----
-
-## Chạy bằng API ngoài (tùy chọn)
-
-Hệ thống hỗ trợ cả OpenAI-compatible server (qua `OPENAI_BASE_URL`), Together AI (`TOGETHER_API_KEY`), hoặc OpenAI (`OPENAI_API_KEY`):
-
-```bash
-# Ví dụ trỏ tới vLLM server local
-export OPENAI_BASE_URL="http://localhost:8000/v1"
-export OPENAI_API_KEY="EMPTY"
-```
+Các run cần hai GPU T4, nên chạy trên Kaggle. Pipeline baseline đầu tiên (vLLM, server riêng cho Gemma) được mô tả trong [Docs/old_notes/BASELINE_NOTES.md](Docs/old_notes/BASELINE_NOTES.md).
