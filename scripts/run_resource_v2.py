@@ -1112,6 +1112,14 @@ def run_real_gpu_bench(args, questions: List[Dict[str, Any]], frozen_bundle: Dic
         f.write(r'''# -*- coding: utf-8 -*-
 import gc, json, os, statistics, subprocess, sys, time
 import torch
+assert torch.cuda.is_available(), "Stage 6 real_bench requires CUDA!"
+n_gpus = torch.cuda.device_count()
+for _g in range(n_gpus):
+    torch.cuda.set_device(_g)
+    _t = torch.empty(1, device=f"cuda:{_g}")
+    del _t
+    torch.cuda.synchronize(_g)
+torch.cuda.set_device(0)
 ROOT = sys.argv[1]
 SPEC = json.load(open(sys.argv[2], encoding="utf-8"))
 sys.path.insert(0, ROOT)
@@ -1180,7 +1188,7 @@ for bb in BASE_LLMS:
         except Exception as e:
             print(f"[real_bench] Ignoring corrupt partial checkpoint for {bb}: {e}", flush=True)
 
-    gc.collect(); torch.cuda.empty_cache(); torch.cuda.reset_peak_memory_stats(0)
+    gc.collect(); torch.cuda.empty_cache(); torch.cuda.reset_peak_memory_stats(torch.device("cuda:0"))
     t_boot = time.time()
     engine = BatchEngine(str(LLMS[bb]["hf"]), device="cuda:0", **LLMS[bb]["engine"])
     boot_sec = time.time() - t_boot
@@ -1300,7 +1308,6 @@ comp_total_sec = [comp_qa_sec[i] + kg_zero_overhead for i in range(n_q)]
 
 # Real Co-Resident VRAM measurement across available GPUs (FP16 weights actually loaded together!)
 coresident = {}
-n_gpus = torch.cuda.device_count()
 if n_gpus >= 1:
     from transformers import AutoModelForCausalLM
     def _measure_loaded(bb_list):
@@ -1313,6 +1320,8 @@ if n_gpus >= 1:
                 attn = LLMS[bb]["engine"].get("attn", "sdpa")
                 m = AutoModelForCausalLM.from_pretrained(str(LLMS[bb]["hf"]), dtype=torch.float16, attn_implementation=attn).to(dev).eval()
                 loaded.append(m)
+            for g in range(n_gpus):
+                torch.cuda.synchronize(g)
             alloc = sum(torch.cuda.memory_allocated(g) for g in range(n_gpus)) / (2**30)
             resv = sum(torch.cuda.memory_reserved(g) for g in range(n_gpus)) / (2**30)
             smi = subprocess.check_output(["nvidia-smi", "--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"], text=True).strip()
@@ -1364,7 +1373,12 @@ print("[real_bench] DONE:", json.dumps(out, indent=2))
     with open(log_path, "a", encoding="utf-8") as lf:
         rc = subprocess.run([sys.executable, "-u", helper_py, ROOT, bench_spec_path], stdout=lf, stderr=subprocess.STDOUT, env=env, cwd=ROOT).returncode
     if rc != 0 or not os.path.exists(bench_out_path):
-        log(f"[WARN] [{task}] Real GPU benchmark failed (rc={rc}); check {log_path}")
+        tail_lines: List[str] = []
+        if os.path.exists(log_path):
+            with open(log_path, encoding="utf-8", errors="replace") as lf:
+                tail_lines = lf.read().splitlines()[-25:]
+        tail_msg = ("\n    " + "\n    ".join(x[:240] for x in tail_lines)) if tail_lines else ""
+        log(f"[WARN] [{task}] Real GPU benchmark failed (rc={rc}); check {log_path}{tail_msg}")
         return {"error": f"rc={rc}", "log": log_path}
     bench_res = read_json(bench_out_path)
     log(f"[{task}] Real GPU benchmark complete: speedup={bench_res['speedup_total_mean']:.2f}x | read_tok_red={bench_res['read_token_reduction_pct']:.1f}%")
@@ -1399,18 +1413,13 @@ def main() -> None:
     _write_status(args.work, "RUNNING", False, task=args.task, mode=args.mode)
     questions = prepare_splits(args)
 
-    s2_done, s2_stats = run_extract_and_llm(args, questions, hard_deadline)
-    if not s2_done:
-        _write_status(args.work, "PAUSED_STAGE2_LLM", False, task=args.task, mode=args.mode, **s2_stats)
-        log(f"[{args.task}] PAUSED SAFELY FOR RESUME after Stage 2 (remaining_chunks={s2_stats['remaining_chunks']}, extract_done={s2_stats['extract_done']}). Mount this output on the next run!")
-        return
-
     frozen_path = os.path.join(args.work, "frozen_config.json")
     test_path = os.path.join(args.work, "test_results.json")
     tel_path = os.path.join(args.work, "measured_telemetry.json")
+    link_inputs_path = os.path.join(args.work, args.task, "link_inputs.json")
 
-    if os.path.exists(frozen_path) and os.path.exists(test_path):
-        log(f"[{args.task}] Reusing saved frozen_config.json & test_results.json; skipping Stages 3-5.")
+    if os.path.exists(frozen_path) and os.path.exists(test_path) and os.path.exists(link_inputs_path):
+        log(f"[{args.task}] Reusing saved frozen_config.json, test_results.json & link_inputs.json; skipping Stages 2-5.")
         frozen_bundle = read_json(frozen_path)
         test_results = read_json(test_path)
         if os.path.exists(tel_path):
@@ -1420,18 +1429,35 @@ def main() -> None:
             write_json(telemetry, tel_path)
         test_ctx = {"case_records": test_results.get("case_records_seed0", [])}
     else:
-        if args.mode == "FULL" and (hard_deadline - time.time()) < 1500.0:
-            _write_status(args.work, "PAUSED_BEFORE_STAGE_3", False, task=args.task, mode=args.mode)
-            log(f"[{args.task}] PAUSED SAFELY FOR RESUME before Stage 3 (build_graphs); <25m remaining.")
+        s2_done, s2_stats = run_extract_and_llm(args, questions, hard_deadline)
+        if not s2_done:
+            _write_status(args.work, "PAUSED_STAGE2_LLM", False, task=args.task, mode=args.mode, **s2_stats)
+            log(f"[{args.task}] PAUSED SAFELY FOR RESUME after Stage 2 (remaining_chunks={s2_stats['remaining_chunks']}, extract_done={s2_stats['extract_done']}). Mount this output on the next run!")
             return
-        orig_pt, upg_pt = run_build_graphs(args, graphs_dir)
-        telemetry, answers, tok_stats = load_measured_timings_and_answers(args.work, args.task, questions)
-        write_json(telemetry, tel_path)
-        if args.mode == "FULL" and (hard_deadline - time.time()) < 1500.0:
-            _write_status(args.work, "PAUSED_BEFORE_STAGE_4", False, task=args.task, mode=args.mode)
-            log(f"[{args.task}] PAUSED SAFELY FOR RESUME before Stage 4 (train/freeze/test); <25m remaining.")
-            return
-        frozen_bundle, test_results, test_ctx = train_freeze_and_test(args, questions, orig_pt, upg_pt, telemetry, answers, tok_stats)
+
+        if os.path.exists(frozen_path) and os.path.exists(test_path):
+            log(f"[{args.task}] Reusing saved frozen_config.json & test_results.json; skipping Stages 3-5.")
+            frozen_bundle = read_json(frozen_path)
+            test_results = read_json(test_path)
+            if os.path.exists(tel_path):
+                telemetry = read_json(tel_path)
+            else:
+                telemetry, _, _ = load_measured_timings_and_answers(args.work, args.task, questions)
+                write_json(telemetry, tel_path)
+            test_ctx = {"case_records": test_results.get("case_records_seed0", [])}
+        else:
+            if args.mode == "FULL" and (hard_deadline - time.time()) < 1500.0:
+                _write_status(args.work, "PAUSED_BEFORE_STAGE_3", False, task=args.task, mode=args.mode)
+                log(f"[{args.task}] PAUSED SAFELY FOR RESUME before Stage 3 (build_graphs); <25m remaining.")
+                return
+            orig_pt, upg_pt = run_build_graphs(args, graphs_dir)
+            telemetry, answers, tok_stats = load_measured_timings_and_answers(args.work, args.task, questions)
+            write_json(telemetry, tel_path)
+            if args.mode == "FULL" and (hard_deadline - time.time()) < 1500.0:
+                _write_status(args.work, "PAUSED_BEFORE_STAGE_4", False, task=args.task, mode=args.mode)
+                log(f"[{args.task}] PAUSED SAFELY FOR RESUME before Stage 4 (train/freeze/test); <25m remaining.")
+                return
+            frozen_bundle, test_results, test_ctx = train_freeze_and_test(args, questions, orig_pt, upg_pt, telemetry, answers, tok_stats)
 
     if not args.skip_bench:
         bench_out_path = os.path.join(args.work, "real_gpu_bench.json")

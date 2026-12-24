@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 """Pure-Python verification suite for Resource-Efficiency v2 (no torch/numpy required)."""
+import ast
 import importlib.util
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -315,6 +317,35 @@ class TestResourceV2(unittest.TestCase):
             self.assertEqual(done["state"], "COMPLETED")
             self.assertTrue(loaded_d["complete"])
             self.assertEqual(loaded_d["mode"], "FULL")
+
+    def test_real_bench_worker_inits_cuda_before_reset_peak_stats(self):
+        src_path = os.path.join(ROOT, "scripts", "run_resource_v2.py")
+        with open(src_path, encoding="utf-8") as f:
+            src = f.read()
+        m = re.search(r"f\.write\(r'''(.*?)'''\)", src, re.S)
+        self.assertIsNotNone(m, "Embedded _real_bench_worker.py not found")
+        worker_src = m.group(1)
+        tree = ast.parse(worker_src, filename="_real_bench_worker.py")
+
+        set_dev_lines = []
+        empty_lines = []
+        reset_peak_lines = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                attr = node.func.attr
+                if attr == "set_device":
+                    set_dev_lines.append(node.lineno)
+                elif attr == "empty":
+                    empty_lines.append(node.lineno)
+                elif attr == "reset_peak_memory_stats":
+                    reset_peak_lines.append(node.lineno)
+
+        self.assertTrue(set_dev_lines, "Expected torch.cuda.set_device call")
+        self.assertTrue(empty_lines, "Expected torch.empty CUDA context init call")
+        self.assertTrue(reset_peak_lines, "Expected reset_peak_memory_stats call")
+        self.assertLess(min(set_dev_lines), min(reset_peak_lines))
+        self.assertLess(min(empty_lines), min(reset_peak_lines))
+        self.assertIn('reset_peak_memory_stats(torch.device("cuda:0"))', worker_src)
 
 
 if __name__ == "__main__":
