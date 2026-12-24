@@ -22,10 +22,9 @@ Phần Cũ sinh đáp án của các đối thủ trên tập test. Notebook kh�
 | 1 | HotpotQA, 2.400 câu | 4,5 đến 5,1 |
 | 2a | ViMQA, 836 câu của split test gốc | 4,2 đến 4,8 |
 | 2b | ViMQA, 814 câu của split validation gốc | 4,1 đến 4,6 |
-| 3 | Qwen3.5-9B trên cả bốn bộ, tập validation và tập test | 4 đến 7, phỏng đoán |
 | 4 | NewsQA 1.500 câu và ViQuAD 1.149 câu | 4,6 đến 5,2 |
 
-Năm phần độc lập, chạy song song được. Mỗi phần chạy trọn trên một tài khoản. Giờ đã gồm bước tự kiểm tra. Phần 3 chưa đo bao giờ, notebook sẽ in ước lượng thật sau bước tự kiểm tra.
+Bốn phần này độc lập, chạy song song được. Mỗi phần chạy trọn trên một tài khoản. Giờ đã gồm bước tự kiểm tra. Phần 3 (Qwen3.5-9B) chưa có notebook chạy ngay, xem mục 6.
 
 ## 3. Cách chạy
 
@@ -35,9 +34,9 @@ Năm phần độc lập, chạy song song được. Mỗi phần chạy trọn 
 3. *Save Version → Save & Run All (Commit)*. Đừng chỉ bấm *Run All*, vì đóng trình duyệt là mất kết quả.
 4. Sau khoảng 15 đến 20 phút, mở log và tìm dòng `CỔNG KIỂM TRA`:
    - `ĐẠT`: có thể tắt máy.
-   - `HỎNG`: notebook tự dừng. Gửi log lại, đừng chạy lại. Riêng phần 3, làm theo hướng dẫn in trong log.
+   - `HỎNG`: notebook tự dừng. Gửi log lại, đừng chạy lại.
 
-Bước tự kiểm tra cho máy trả lời lại vài câu của tập validation. Ở phần 1, 2a, 2b, 4, đáp án phải giống bản đã lưu. Ở phần 3, máy kiểm tra định dạng và tốc độ.
+Bước tự kiểm tra cho máy trả lời lại vài câu của tập validation. Đáp án phải giống bản đã lưu.
 
 ## 4. Khi chạy xong
 
@@ -57,3 +56,26 @@ Mở `report.md` trong tab *Output*. Dòng đầu cho biết kết quả:
 | `FAILED (exit code ...)` nhưng run vẫn đi tiếp | Để yên, chương trình tự thử lại |
 
 Đừng sửa dòng `CODE`: mọi phần phải dùng cùng một phiên bản code thì kết quả mới so được với nhau.
+
+## 6. Phần 3: Qwen3.5-9B, người nhận tự viết code
+
+Phần này là baseline "một LLM lớn, gọi một lần mỗi câu". Người nhận tự chọn thư viện và cách tối ưu. `scripts/run_big_llm.py` là bản nháp **chưa thử xong**, dùng để tham khảo hoặc bỏ qua đều được.
+
+Để kết quả so được với các phần khác, cần giữ:
+
+- **Model:** `Qwen/Qwen3.5-9B`, bản `c2022362`, tắt chế độ suy nghĩ. Nếu không chạy nổi thì dùng `Qwen/Qwen3-8B` và báo cho nhóm.
+- **Bài đọc:** đúng đoạn mà các LLM nhỏ đã đọc, lấy ở `q["views"][VIEW[task]]`. Câu của tập validation lấy bằng `prepare` trong `scripts/run_upgrade.py`, câu của tập test lấy bằng `load_confirm` trong `scripts/run_confirm.py`.
+- **Prompt:** hai prompt đang có, trả lời thẳng (`raw`) và suy luận (`reason`), trong `agentrouter_train/batch_prompts.py`. Nhiệt độ 0,3.
+- **Thứ tự:** chạy cả hai prompt trên tập validation, giữ prompt có F1 cao hơn cho từng bộ, rồi chỉ chạy prompt đó trên tập test.
+- **Không chấm điểm tập test.** Chỉ đếm đủ dòng.
+
+| Bộ | Tập validation, 2 prompt | Tập test, 1 prompt |
+| :-- | --: | --: |
+| HotpotQA | 1.400 | 2.400 |
+| ViMQA | 1.396 | 1.650 |
+| NewsQA | 1.020 | 1.500 |
+| ViQuAD | 1.400 | 1.149 |
+
+Output là file JSONL, mỗi dòng một đáp án, gồm `task`, `qid`, `llm`, `set` (`raw` hoặc `reason`), `view`, `kind` (`direct` hoặc `reason`), `ans`, `pt` và `ct` (số token vào và ra). Ghi thêm giây GPU mỗi câu và loại GPU đã dùng.
+
+Model nặng khoảng 19 GB nên không vừa một T4. Engine của bốn LLM nhỏ cũng không chạy được model này.
