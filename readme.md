@@ -11,7 +11,7 @@ Repo gồm hai phần:
 
 ## Đang ở đâu
 
-| | Đề luyện (để thiết kế) | Đề thi (để kết luận) |
+| | Tập validation (để thiết kế) | Tập test (để kết luận) |
 | :-- | :-- | :-- |
 | **Đối thủ** | Xong, trừ Qwen3.5-9B | Cần chạy: Cũ 1, 2a, 2b, 3, 4 |
 | **Hệ thống mới** | Đang viết code (Mới 1) | Sau khi chốt hệ thống (Mới 2) |
@@ -34,16 +34,16 @@ Repo gồm hai phần:
 
 | Chương trình | Việc |
 | :-- | :-- |
-| `scripts/run_confirm.py` | Cũ 1, 2a, 2b, 4: đáp án của 24 agent, đáp án suy luận, KG trên đề thi |
+| `scripts/run_confirm.py` | Cũ 1, 2a, 2b, 4: đáp án của 24 agent, đáp án suy luận, KG trên tập test |
 | `scripts/run_big_llm.py` | Cũ 3: một LLM 9B, một lần gọi mỗi câu |
-| `scripts/run_upgrade.py` | Các run trên đề luyện, đã xong |
+| `scripts/run_upgrade.py` | Các run trên tập validation, đã xong |
 | `scripts/upgrade_report.py`, `scripts/final_analysis.py` | Báo cáo của các run trên |
 
-Code của đề luyện đóng băng ở commit `d6ccb9d`.
+Code của tập validation đóng băng ở commit `d6ccb9d`.
 
 ## Dữ liệu
 
-Đáp án LLM, KG và router đã chạy nằm trong một Kaggle dataset riêng tư của nhóm, vì có kèm bài đọc và đáp án chuẩn. Repo chỉ giữ mã băm và số dòng của các câu trong đề thi (`scripts/confirm_questions.json`).
+Đáp án LLM, KG và router đã chạy nằm trong một Kaggle dataset riêng tư của nhóm, vì có kèm bài đọc và đáp án chuẩn. Repo chỉ giữ mã băm và số dòng của các câu trong tập test (`scripts/confirm_questions.json`).
 
 ## Cài trên máy
 

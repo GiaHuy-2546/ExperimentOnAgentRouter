@@ -298,10 +298,10 @@ def main():
     log(f"CỔNG KIỂM TRA: ĐẠT, bắt đầu chạy phần chính, nhiều nhất khoảng {hours:.1f} giờ. Từ đây có thể tắt máy")
 
     choice, lines, missing = {}, ["| Bộ | Loại | Cần | Có | |", "| :-- | :-- | --: | --: | :-- |"], 0
-    scores = ["| Bộ | Trả lời thẳng | Suy luận | Prompt dùng cho tập xác nhận |", "| :-- | --: | --: | :-- |"]
+    scores = ["| Bộ | Trả lời thẳng | Suy luận | Prompt dùng cho tập test |", "| :-- | --: | --: | :-- |"]
     for task in ORDER:
         full = all([work.ask(engine, task, current[task], s) for s in SETS])
-        rows = [("Đáp án, tập hiện tại, 2 prompt", 2 * len(current[task]), sum((task, s, q["qid"]) in work.got for s in SETS for q in current[task]))]
+        rows = [("Đáp án, tập validation, 2 prompt", 2 * len(current[task]), sum((task, s, q["qid"]) in work.got for s in SETS for q in current[task]))]
         if full:
             choice[task] = score(work, task, current[task])
             best = REASON if choice[task][REASON]["f1"] > choice[task]["raw"]["f1"] else "raw"
@@ -310,9 +310,9 @@ def main():
             scores.append(f"| {task} | {choice[task]['raw']['f1']:.1f} | {choice[task][REASON]['f1']:.1f} | {'suy luận' if best == REASON else 'trả lời thẳng'} |")
             log(f"{task}: F1 on the current set, raw {choice[task]['raw']['f1']:.1f}, reason {choice[task][REASON]['f1']:.1f}, {best} is kept")
             work.ask(engine, task, confirm[task], best)
-            rows.append(("Đáp án, tập xác nhận, 1 prompt", len(confirm[task]), sum((task, best, q["qid"]) in work.got for q in confirm[task])))
+            rows.append(("Đáp án, tập test, 1 prompt", len(confirm[task]), sum((task, best, q["qid"]) in work.got for q in confirm[task])))
         else:
-            rows.append(("Đáp án, tập xác nhận, 1 prompt", len(confirm[task]), 0))
+            rows.append(("Đáp án, tập test, 1 prompt", len(confirm[task]), 0))
         for what, want, there in rows:
             missing += want - there
             lines.append(f"| {task} | {what} | {want} | {there} | {'đủ' if there == want else '**THIẾU**'} |")
@@ -323,8 +323,8 @@ def main():
                 "code": subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, cwd=ROOT).stdout.strip(),
                 "complete": not missing, "hours": round(spent, 2),
                 "seconds_per_call": {f"{t}/{s}": round(work.seconds[t, s] / n, 3) for (t, s), n in work.calls.items() if n}}, os.path.join(folder, "run.json"))
-    report(folder, title + f"**{verdict}.** Phiên này chạy {spent:.1f} giờ.\n\n" + "\n".join(lines) + "\n\n## F1 trên tập hiện tại, để chọn prompt\n\n" + "\n".join(scores)
-           + "\n\nTập xác nhận chưa chấm điểm: chỉ mở sau khi đã chốt hệ thống mới.\n\n## Bước tự kiểm tra\n\n" + table)
+    report(folder, title + f"**{verdict}.** Phiên này chạy {spent:.1f} giờ.\n\n" + "\n".join(lines) + "\n\n## F1 trên tập validation, để chọn prompt\n\n" + "\n".join(scores)
+           + "\n\nTập test chưa chấm điểm: chỉ mở sau khi đã chốt hệ thống mới.\n\n## Bước tự kiểm tra\n\n" + table)
     log(f"{verdict} | total {spent:.1f} h")
     sys.exit(0 if not missing else 1)
 

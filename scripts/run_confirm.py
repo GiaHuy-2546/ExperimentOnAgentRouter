@@ -318,7 +318,7 @@ def main():
     hours = (time.time() - base.T0) / 3600
     write_json({"complete": complete, "hours": round(hours, 2), "failed": run.failed}, os.path.join(work, "check.json"))
     report(work, title + f"**{verdict}.** Phiên này chạy {hours:.1f} giờ.\n\n{table}\n\nThời gian LLM trên một GPU: {run.seconds()}.\n\n"
-           f"Chưa chấm điểm nào: tập xác nhận chỉ mở sau khi đã chốt hệ thống mới.\n\n## Bước tự kiểm tra\n\n{gate_text}")
+           f"Chưa chấm điểm nào: tập test chỉ mở sau khi đã chốt hệ thống mới.\n\n## Bước tự kiểm tra\n\n{gate_text}")
     log(f"{verdict} | total {hours:.1f} h" + (f" | {run.failed}" if run.failed else ""))
     sys.exit(0 if complete else 1)
 

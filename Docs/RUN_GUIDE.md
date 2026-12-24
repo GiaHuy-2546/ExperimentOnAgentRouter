@@ -4,23 +4,25 @@ Bạn chỉ cần mở notebook, bấm chạy, xem một dòng log rồi gửi l
 
 ## 1. Phần này để làm gì
 
-Nhóm so hệ thống QA mới với các **đối thủ** (AgentRouter và baseline). Việc thiết kế làm trên **đề luyện**, kết luận lấy trên **đề thi**, tức những câu chưa ai dùng để thiết kế.
+Nhóm so hệ thống QA mới với các **đối thủ** (AgentRouter và baseline). Việc thiết kế làm trên **tập validation**, kết luận lấy trên **tập test**, tức những câu chưa ai dùng để thiết kế.
 
-| | Đề luyện | Đề thi |
+| | Tập validation | Tập test |
 | :-- | :-- | :-- |
 | **Đối thủ** | Đã có, chỉ thiếu Qwen3.5-9B | **Cũ 1, 2a, 2b, 3, 4** |
 | **Hệ thống mới** | Mới 1 | Mới 2 |
 
-Phần Cũ sinh đáp án của các đối thủ trên đề thi. Notebook không chấm điểm, chỉ đếm đủ hay thiếu.
+Hai tập này do nhóm tự chia, không phải split validation và test có sẵn của từng bộ dữ liệu. Chỗ nào nói về split có sẵn thì ghi là "split gốc".
+
+Phần Cũ sinh đáp án của các đối thủ trên tập test. Notebook không chấm điểm, chỉ đếm đủ hay thiếu.
 
 ## 2. Các phần
 
 | Phần | Nội dung | Giờ GPU T4 x2 |
 | :-- | :-- | :-- |
 | 1 | HotpotQA, 2.400 câu | 4,5 đến 5,1 |
-| 2a | ViMQA, 836 câu của phần test | 4,2 đến 4,8 |
-| 2b | ViMQA, 814 câu của phần validation | 4,1 đến 4,6 |
-| 3 | Qwen3.5-9B trên cả bốn bộ, đề luyện và đề thi | 4 đến 7, phỏng đoán |
+| 2a | ViMQA, 836 câu của split test gốc | 4,2 đến 4,8 |
+| 2b | ViMQA, 814 câu của split validation gốc | 4,1 đến 4,6 |
+| 3 | Qwen3.5-9B trên cả bốn bộ, tập validation và tập test | 4 đến 7, phỏng đoán |
 | 4 | NewsQA 1.500 câu và ViQuAD 1.149 câu | 4,6 đến 5,2 |
 
 Năm phần độc lập, chạy song song được. Mỗi phần chạy trọn trên một tài khoản. Giờ đã gồm bước tự kiểm tra. Phần 3 chưa đo bao giờ, notebook sẽ in ước lượng thật sau bước tự kiểm tra.
@@ -35,7 +37,7 @@ Năm phần độc lập, chạy song song được. Mỗi phần chạy trọn 
    - `ĐẠT`: có thể tắt máy.
    - `HỎNG`: notebook tự dừng. Gửi log lại, đừng chạy lại. Riêng phần 3, làm theo hướng dẫn in trong log.
 
-Bước tự kiểm tra cho máy trả lời lại vài câu của đề luyện. Ở phần 1, 2a, 2b, 4, đáp án phải giống bản đã lưu. Ở phần 3, máy kiểm tra định dạng và tốc độ.
+Bước tự kiểm tra cho máy trả lời lại vài câu của tập validation. Ở phần 1, 2a, 2b, 4, đáp án phải giống bản đã lưu. Ở phần 3, máy kiểm tra định dạng và tốc độ.
 
 ## 4. Khi chạy xong
 
