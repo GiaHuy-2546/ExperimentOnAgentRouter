@@ -63,7 +63,7 @@ class Worker:
             if (task, kind) not in self.raw:
                 self.raw = {(task, kind): torch.load(os.path.join(self.graphs, f"{task}_{kind}.pt"), weights_only=False)}
             by_id = {g.qid: g for g in self.raw[(task, kind)]}
-            self.banks = {k: v for k, v in self.banks.items() if k[0] == task}      # drop the previous dataset
+            self.banks = {k: v for k, v in self.banks.items() if k[:2] == (task, kind)}      # one kind of graph at a time on the GPU
             self.banks[key] = GraphBank([subset_agents(by_id[q], agents) for q in qids], self.device, type_index(task))
         return self.banks[key]
 

@@ -30,7 +30,9 @@ from agentrouter_train.text_utils import canon_for_match, exact_match, f1_score
 LLM_NAMES = {"qwen2p5_3b": "Qwen2.5-3B", "llama3p2_3b": "Llama-3.2-3B", "phi3p5_mini": "Phi-3.5-mini", "gemma2_2b": "Gemma-2-2B",
              "vylinh_3b": "Arcee-VyLinh"}
 VIEW_NAMES = {"cut": "cắt đầu đuôi (hiện tại)", "tfidf": "TF-IDF chọn đoạn", "graph": "đồ thị chọn đoạn", "full": "không cắt"}
-SPEC_NAMES = {"original": "Router gốc", "original_fixed": "Router gốc, sửa thứ tự cạnh", "upgraded": "Router nâng cấp",
+SPEC_NAMES = {"original": "Router gốc", "original_fixed": "Router gốc, sửa thứ tự cạnh", "original_e5": "Router gốc, E5, cạnh do LLM chọn",
+              "original_e5_fixed": "Router gốc, E5, cạnh do LLM chọn, sửa thứ tự cạnh",
+              "formula": "Cạnh công thức (không LLM)", "formula_fixed": "Cạnh công thức, sửa thứ tự cạnh", "upgraded": "Router nâng cấp",
               "bipartite": "Đồ thị không có thực thể", "mlp": "MLP trên câu hỏi"}
 
 
@@ -92,14 +94,30 @@ class Answers:
         return [list(r) for r in zip(*cols)]
 
 
-def pools_of(task, cfg):
-    """Answer pools and the readings on which routers are trained."""
+def paper_router(cfg):
+    """Method key of the router as in the paper, with entities chosen by an LLM. Vietnamese keeps it under `original_e5`."""
+    return "original" if cfg["lang"] == "en" else "original_e5"
+
+
+def formula_router(cfg):
+    """Method key of the released router on edges chosen by a formula. Vietnamese keeps it under `original`."""
+    return "formula" if cfg["lang"] == "en" else "original"
+
+
+def method_names(cfg):
     if cfg["lang"] == "en":
-        team = [agent_id(b, s) for b in BASE_LLMS for s in SETTINGS]
-        lean = [agent_id(b, s) for b in BASE_LLMS for s in ("raw", REASON)]
-        return {"team24": (team, cfg["readings"], tuple(SPECS)), "lean8": (lean, cfg["readings"][-1:], ("upgraded", "mlp"))}
+        return {**METHOD_NAMES, "original_e5": "Router gốc, đổi BERT sang E5", "original_e5_fixed": "Router gốc, đổi BERT sang E5, sửa thứ tự cạnh"}
+    return {**METHOD_NAMES, "original": SPEC_NAMES["formula"], "original_fixed": SPEC_NAMES["formula_fixed"],
+            "original_e5": "Router gốc (E5, cạnh do LLM chọn)", "original_e5_fixed": "Router gốc, sửa thứ tự cạnh"}
+
+
+def pools_of(task, cfg):
+    """Answer pools and the readings on which routers are trained. The same two pools and all routers for every dataset."""
+    team = [agent_id(b, s) for b in BASE_LLMS for s in SETTINGS]
     lean = [agent_id(b, s) for b in BASE_LLMS for s in ("raw", REASON)]
-    pools = {"lean8": (lean, cfg["readings"], tuple(SPECS))}
+    specs = tuple(s for s in SPECS if cfg["lang"] == "en" or not s.startswith("formula"))
+    pools = {"team24": (team, cfg["readings"], specs),
+             "lean8": (lean, tuple(v for v in cfg["readings"] if v in cfg["reason"]), specs)}
     if "vylinh_3b" in cfg["llms"]:
         swap = [agent_id(b, s) for b in ("qwen2p5_3b", "llama3p2_3b", "gemma2_2b", "vylinh_3b") for s in ("raw", REASON)]
         pools["vylinh8"] = (swap, cfg["readings"][-1:], ("upgraded", "mlp"))
@@ -131,13 +149,22 @@ def make_tables(work, task, cfg, seeds, folds, epochs=None):
             if len(have) < 2:
                 continue
             name = f"table_{task}_{pool}_{view}.json"
-            write_json({"task": task, "pool": pool, "agents": have, "qids": [q["qid"] for q in ans.questions], "gold": ans.gold,
-                        "groups": ans.groups, "answers": {view: ans.matrix(view, have)}}, os.path.join(work, "router", name))
+            table = {"task": task, "pool": pool, "agents": have, "qids": [q["qid"] for q in ans.questions], "gold": ans.gold,
+                     "groups": ans.groups, "answers": {view: ans.matrix(view, have)}}
+            path = os.path.join(work, "router", name)
+            kept = os.path.exists(path) and read_json(path) == table         # routers of an earlier run saw these very answers
+            write_json(table, path)
             for spec in specs:
+                old = os.path.join(work, "router", "out", f"{task}__{pool}__{view}__{spec}.npz")
+                if os.path.exists(old):
+                    if kept:
+                        continue
+                    print(f"[tables] {os.path.basename(old)} was trained on other answers, training it again", flush=True)
+                    os.remove(old)
                 jobs.append({"name": f"{task}__{pool}__{view}__{spec}", "task": task, "pool": pool, "reading": view,
                              "spec": spec, "seeds": seeds, "folds": folds, "epochs": epochs, "table": name})
     main_pool = next(iter(pools_of(task, cfg)))
-    slow = {"original": 0, "original_fixed": 1, "upgraded": 2, "bipartite": 3, "mlp": 4}
+    slow = {"original": 0, "original_fixed": 1, "original_e5": 2, "original_e5_fixed": 3, "formula": 0, "formula_fixed": 1, "upgraded": 4, "bipartite": 5, "mlp": 6}
     jobs.sort(key=lambda j: (j["pool"] != main_pool, slow[j["spec"]]))
     return jobs
 
@@ -177,6 +204,38 @@ def fixed_weights(table, agents, folds):
         of1[folds == k], oem[folds == k] = f1[best, folds == k], em[best, folds == k]
     w = grid[int(f1.mean(1).argmax())]
     return of1, oem, dict(zip(llms, (w / w.max()).round(2).tolist()))
+
+
+def agent_weights(table, folds):
+    """F1 and EM of a vote with one fixed weight per agent. The weights are searched one agent at a time on the training folds."""
+    f1, (n, m), known = table.f1.numpy(), table.f1.shape, {}
+
+    def score(x):
+        if x not in known:
+            known[x] = table.vote(torch.tensor(np.exp(np.array(x)), dtype=torch.float32).expand(n, -1)).numpy()
+        return known[x]
+
+    of1, oem = np.zeros(n), np.zeros(n)
+    for k in sorted(set(folds.tolist())):
+        train, best = folds != k, None
+        average = f1[train].mean(0)
+        for x in ((1.0,) * m, tuple(np.where(average > np.median(average), 2.0, 0.0).tolist())):
+            s = score(x)[train].mean()
+            for _ in range(4):
+                moved = False
+                for j in range(m):
+                    for level in (0.0, 0.5, 1.0, 1.5, 2.0, 3.0):
+                        y = x[:j] + (level,) + x[j + 1:]
+                        c = score(y)[train].mean()
+                        if c > s + 1e-9:
+                            x, s, moved = y, c, True
+                if not moved:
+                    break
+            if best is None or s > best[1]:
+                best = (x, s)
+        w = torch.tensor(np.exp(np.array(best[0])), dtype=torch.float32).expand(n, -1)
+        of1[~train], oem[~train] = score(best[0])[~train], table.vote(w, metric="em").numpy()[~train]
+    return of1, oem
 
 
 def best_agent(table, agents, folds):
@@ -254,6 +313,7 @@ def score_task(work, task, cfg):
             m["best_agent"] = (f, e)
             f, e, weights = fixed_weights(table, names, folds)
             m["llm_weights"] = (f, e)
+            m["agent_weights"] = agent_weights(table, folds)
             for spec in specs:
                 if runs.get(spec):
                     m[spec] = (np.mean([table.vote(p).numpy() for p in runs[spec]], 0),
@@ -269,6 +329,8 @@ def score_task(work, task, cfg):
                     out[k]["vs_equal"] = boot(x - m["equal"][0], gr)
                 if k not in ("llm_weights", "oracle", "equal"):
                     out[k]["vs_llm_weights"] = boot(x - m["llm_weights"][0], gr)
+                if k not in ("agent_weights", "oracle", "equal"):
+                    out[k]["vs_agent_weights"] = boot(x - m["agent_weights"][0], gr)
             out["best_agent"]["agent"] = who
             out["llm_weights"]["weights"] = weights
             for k, ps in runs.items():
@@ -281,21 +343,31 @@ def score_task(work, task, cfg):
     old, new = cfg["readings"][0], cfg["readings"][-1]
     a, b = keep.get((pool, old)), keep.get((pool, new))
     eff = {}
-    if a and "original" in a and "upgraded" in a:
-        eff["router_on_current_reading"] = boot(a["upgraded"][0] - a["original"][0], gr)
-    if b and "original" in b and "upgraded" in b:
+    P, F = paper_router(cfg), formula_router(cfg)
+    if a and P in a and "upgraded" in a:
+        eff["router_on_current_reading"] = boot(a["upgraded"][0] - a[P][0], gr)
+    if b and P in b and "upgraded" in b:
         if new != old:
-            eff["router_on_fixed_reading"] = boot(b["upgraded"][0] - b["original"][0], gr)
-        eff["edge_order_fix"] = boot(b["original_fixed"][0] - b["original"][0], gr) if "original_fixed" in b else None
+            eff["router_on_fixed_reading"] = boot(b["upgraded"][0] - b[P][0], gr)
+        eff["edge_order_fix"] = boot(b[P + "_fixed"][0] - b[P][0], gr) if P + "_fixed" in b else None
+        eff["original_e5"] = boot(b["original_e5"][0] - b[P][0], gr) if P != "original_e5" and "original_e5" in b else None
+        eff["formula_edges"] = boot(b[F][0] - b[P][0], gr) if F in b else None
         eff["entities_in_graph"] = boot(b["upgraded"][0] - b["bipartite"][0], gr) if "bipartite" in b else None
         eff["graph_vs_mlp"] = boot(b["upgraded"][0] - b["mlp"][0], gr) if "mlp" in b else None
     if a and b and new != old:
         eff["reading_with_equal_vote"] = boot(b["equal"][0] - a["equal"][0], gr)
-        if "original" in a and "original" in b:
-            eff["reading_with_original_router"] = boot(b["original"][0] - a["original"][0], gr)
-        if "upgraded" in b and "original" in a:
-            eff["both"] = boot(b["upgraded"][0] - a["original"][0], gr)
+        if P in a and P in b:
+            eff["reading_with_original_router"] = boot(b[P][0] - a[P][0], gr)
+        if "upgraded" in b and P in a:
+            eff["both"] = boot(b["upgraded"][0] - a[P][0], gr)
     res["effects"] = {k: v for k, v in eff.items() if v}
+
+    # Paired comparisons on the same questions: formula edges against LLM edges, and the lean pool against the team.
+    res["formula_vs_llm"] = {f"{p}/{v}": {k: boot(m[F + s][0] - m[P + s][0], gr) for k, s in (("as_released", ""), ("fixed_order", "_fixed"))
+                                          if F + s in m and P + s in m} for (p, v), m in keep.items()}
+    res["formula_vs_llm"] = {k: x for k, x in res["formula_vs_llm"].items() if x}
+    res["lean8_vs_team24"] = {v: {k: boot(m[k][0] - keep[("team24", v)][k][0], gr) for k in m if k != "oracle" and k in keep[("team24", v)]}
+                              for (p, v), m in keep.items() if p == "lean8" and ("team24", v) in keep}
 
     # 5. Yes/no questions of ViMQA, which hide the quality of the rest
     if task == "vimqa":
@@ -305,7 +377,7 @@ def score_task(work, task, cfg):
         for (p, v), m in keep.items():
             if p == pool:
                 block[v] = {k: {"yes_no": round(100 * float(x[yn].mean()), 1) if yn.any() else None, "other": round(100 * float(x[~yn].mean()), 1)}
-                            for k, (x, _) in m.items() if k in ("equal", "llm_weights", "original", "upgraded", "scorer", "best_agent")}
+                            for k, (x, _) in m.items() if k in ("equal", "llm_weights", "agent_weights", "original", "original_e5", "formula", "upgraded", "scorer", "best_agent")}
         strict = {v: round(100 * float(np.mean([ans.f1(v, b, "raw", clean=False).mean() for b in shared])), 2) for v in views if shared}
         block["average_without_mapping_co_to_dung"] = strict
         res["yes_no"] = block
@@ -338,17 +410,21 @@ def _scorer(questions, table, view, names, folds, seeds):
 # --------------------------------------------------------------------------------------------------
 # Text
 # --------------------------------------------------------------------------------------------------
-METHOD_NAMES = {"best_agent": "Một agent tốt nhất", "equal": "Bỏ phiếu đều", "llm_weights": "Trọng số LLM cố định", "scorer": "Bộ chấm đáp án",
+METHOD_NAMES = {"best_agent": "Một agent tốt nhất", "equal": "Bỏ phiếu đều", "llm_weights": "Một trọng số cố định mỗi LLM",
+                "agent_weights": "Một trọng số cố định mỗi agent", "scorer": "Bộ chấm đáp án",
                 "oracle": "Trần (luôn chọn đúng)", **SPEC_NAMES}
 EFFECT_NAMES = {
     "reading_with_equal_vote": "Sửa khâu đọc, bỏ phiếu đều", "reading_with_original_router": "Sửa khâu đọc, giữ router gốc",
     "router_on_current_reading": "Nâng cấp router, đọc như hiện tại", "router_on_fixed_reading": "Nâng cấp router, đọc đã sửa",
     "both": "Sửa cả hai", "edge_order_fix": "Chỉ sửa thứ tự cạnh của router gốc", "entities_in_graph": "Thêm thực thể vào đồ thị (so với đồ thị chỉ có câu hỏi và agent)",
     "graph_vs_mlp": "Router nâng cấp so với MLP",
+    "original_e5": "Router gốc: đổi BERT sang E5 (chỉ tiếng Anh)",
+    "formula_edges": "Router gốc: thay cạnh do LLM chọn bằng cạnh công thức",
 }
 
 
 def render(task, cfg, r):
+    names = method_names(cfg)
     L = [f"## {task}", "", f"{r['questions']} câu trên {r['passages']} bài đọc, {r['longer_than_budget']} bài dài hơn {cfg['budget']} ký tự.", ""]
     if r["effects"]:
         L += ["### Mỗi thay đổi góp bao nhiêu điểm F1", "", "| Thay đổi | F1 thêm được |", "|---|---|"]
@@ -370,20 +446,35 @@ def render(task, cfg, r):
         L.append("")
     for name, p in r["pools"].items():
         pool, v = name.split("/")
-        L += [f"### Chọn đáp án: {p['agents']} agent ({pool}), {VIEW_NAMES[v]}", "", "| Cách chọn | F1 | EM | So với bỏ phiếu đều | So với trọng số cố định |", "|---|---|---|---|---|"]
-        for k in METHOD_NAMES:
+        L += [f"### Chọn đáp án: {p['agents']} agent ({pool}), {VIEW_NAMES[v]}", "", "| Cách chọn | F1 | EM | So với bỏ phiếu đều | So với trọng số mỗi LLM | So với trọng số mỗi agent |", "|---|---|---|---|---|---|"]
+        for k in names:
             if k in p["methods"]:
                 x = p["methods"][k]
-                L.append(f"| {METHOD_NAMES[k]} | {x['f1']:.1f} | {x['em']:.1f} | {show(x['vs_equal']) if 'vs_equal' in x else ''} | {show(x['vs_llm_weights']) if 'vs_llm_weights' in x else ''} |")
+                L.append(f"| {names[k]} | {x['f1']:.1f} | {x['em']:.1f} | {show(x['vs_equal']) if 'vs_equal' in x else ''} | {show(x['vs_llm_weights']) if 'vs_llm_weights' in x else ''} | {show(x['vs_agent_weights']) if 'vs_agent_weights' in x else ''} |")
         w = p["methods"]["llm_weights"]["weights"]
         L += ["", "Trọng số LLM học được: " + ", ".join(f"{LLM_NAMES[b]} {x}" for b, x in w.items()) + ".", ""]
+    if r.get("formula_vs_llm"):
+        L += ["### Cạnh công thức so với cạnh do LLM chọn (cùng câu hỏi, cùng embedding)", "",
+              "| Đội và cách đọc | Code gốc | Sửa thứ tự cạnh |", "|---|---|---|"]
+        for name, x in r["formula_vs_llm"].items():
+            pool, v = name.split("/")
+            L.append(f"| {pool}, {VIEW_NAMES[v]} | " + " | ".join(show(x[k]) if k in x else "" for k in ("as_released", "fixed_order")) + " |")
+        L.append("")
+    if r.get("lean8_vs_team24"):
+        L += ["### Đội 8 (có suy luận) so với đội 24", "", "| Cách chọn | " + " | ".join(VIEW_NAMES[v] for v in r["lean8_vs_team24"]) + " |",
+              "|---|" + "---|" * len(r["lean8_vs_team24"])]
+        for k in names:
+            row = [x.get(k) for x in r["lean8_vs_team24"].values()]
+            if any(row):
+                L.append(f"| {names[k]} | " + " | ".join(show(d) if d else "" for d in row) + " |")
+        L.append("")
     if "yes_no" in r:
         y = r["yes_no"]
         L += ["### Câu đúng/không của ViMQA", "", f"Chiếm {y['share']}% số câu. Luôn trả lời \"đúng\" được {y['always_yes_f1']} điểm trên nhóm này.", "",
               "| Cách đọc | Cách chọn | Câu đúng/không | Câu còn lại |", "|---|---|---|---|"]
         for v in cfg["readings"]:
             for k, x in y.get(v, {}).items():
-                L.append(f"| {VIEW_NAMES[v]} | {METHOD_NAMES[k]} | {x['yes_no']} | {x['other']} |")
+                L.append(f"| {VIEW_NAMES[v]} | {names[k]} | {x['yes_no']} | {x['other']} |")
         L += ["", "F1 trung bình nếu không tính \"có\" là \"đúng\": " + ", ".join(f"{VIEW_NAMES[v]} {x}" for v, x in y["average_without_mapping_co_to_dung"].items()) + ".", ""]
     if r["cost"]:
         L += ["### Chi phí", "", "| LLM và loại câu hỏi | Số lần gọi | Giây GPU mỗi lần | Token vào | Token ra |", "|---|---|---|---|---|"]

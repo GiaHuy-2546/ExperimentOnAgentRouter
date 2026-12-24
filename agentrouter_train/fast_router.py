@@ -46,6 +46,18 @@ SPECS: Dict[str, Dict[str, object]] = {
     "original_fixed": dict(
         arch="router_gnn", graph="original", model=dict(use_instance_norm=True, fix_edge_order=True), **_ORIGINAL_TRAIN,
     ),
+    # The released router on E5 embeddings with entities chosen by an LLM, the same in both languages. The original graph is
+    # BERT and LLM-chosen in English, E5 and chosen by a formula in Vietnamese.
+    "original_e5": dict(arch="router_gnn", graph="original_e5", model=dict(use_instance_norm=True), **_ORIGINAL_TRAIN),
+    "original_e5_fixed": dict(
+        arch="router_gnn", graph="original_e5", model=dict(use_instance_norm=True, fix_edge_order=True), **_ORIGINAL_TRAIN,
+    ),
+    # The released router with the agent-entity edges of a formula instead of LLM calls, same embeddings as `original`.
+    # Only built for English: in Vietnamese `original` already is this graph.
+    "formula": dict(arch="router_gnn", graph="original_formula", model=dict(use_instance_norm=True), **_ORIGINAL_TRAIN),
+    "formula_fixed": dict(
+        arch="router_gnn", graph="original_formula", model=dict(use_instance_norm=True, fix_edge_order=True), **_ORIGINAL_TRAIN,
+    ),
     "upgraded": dict(
         arch="router_gnn", graph="upgraded", model=dict(fix_edge_order=True, **_UPGRADED_MODEL),
         type_ce=0.25, bb_entropy=0.06, cost=0.08, **_UPGRADED_TRAIN,
