@@ -1,0 +1,60 @@
+{
+  "bb_sec_per_call": {
+    "qwen2p5_3b": 0.4233,
+    "llama3p2_3b": 0.43476,
+    "phi3p5_mini": 0.73367,
+    "gemma2_2b": 0.39564
+  },
+  "agent_sec_per_call": {
+    "BACKBONE::qwen2p5_3b::AGENT::raw": 0.4233,
+    "BACKBONE::qwen2p5_3b::AGENT::cot": 0.4233,
+    "BACKBONE::qwen2p5_3b::AGENT::sc": 0.4233,
+    "BACKBONE::qwen2p5_3b::AGENT::mad": 0.4233,
+    "BACKBONE::qwen2p5_3b::AGENT::react_reflect": 0.4233,
+    "BACKBONE::qwen2p5_3b::AGENT::summary": 0.4233,
+    "BACKBONE::llama3p2_3b::AGENT::raw": 0.43476,
+    "BACKBONE::llama3p2_3b::AGENT::cot": 0.43476,
+    "BACKBONE::llama3p2_3b::AGENT::sc": 0.43476,
+    "BACKBONE::llama3p2_3b::AGENT::mad": 0.43476,
+    "BACKBONE::llama3p2_3b::AGENT::react_reflect": 0.43476,
+    "BACKBONE::llama3p2_3b::AGENT::summary": 0.43476,
+    "BACKBONE::phi3p5_mini::AGENT::raw": 0.73367,
+    "BACKBONE::phi3p5_mini::AGENT::cot": 0.73367,
+    "BACKBONE::phi3p5_mini::AGENT::sc": 0.73367,
+    "BACKBONE::phi3p5_mini::AGENT::mad": 0.73367,
+    "BACKBONE::phi3p5_mini::AGENT::react_reflect": 0.73367,
+    "BACKBONE::phi3p5_mini::AGENT::summary": 0.73367,
+    "BACKBONE::gemma2_2b::AGENT::raw": 0.39564,
+    "BACKBONE::gemma2_2b::AGENT::cot": 0.39564,
+    "BACKBONE::gemma2_2b::AGENT::sc": 0.39564,
+    "BACKBONE::gemma2_2b::AGENT::mad": 0.39564,
+    "BACKBONE::gemma2_2b::AGENT::react_reflect": 0.39564,
+    "BACKBONE::gemma2_2b::AGENT::summary": 0.39564
+  },
+  "bb_avg_prompt_tok": {
+    "qwen2p5_3b": 1394.8,
+    "llama3p2_3b": 1374.3,
+    "phi3p5_mini": 1556.3,
+    "gemma2_2b": 1389.0
+  },
+  "bb_avg_read_tok": {
+    "qwen2p5_3b": 937.9,
+    "llama3p2_3b": 907.8,
+    "phi3p5_mini": 1118.3,
+    "gemma2_2b": 933.5
+  },
+  "bb_avg_comp_tok": {
+    "qwen2p5_3b": 4.7,
+    "llama3p2_3b": 3.9,
+    "phi3p5_mini": 5.3,
+    "gemma2_2b": 3.7
+  },
+  "kg_llm24_batch_sec_per_q": 6.3011,
+  "kg_llm24_avg_read_tok_per_q": 4374.3,
+  "kg_llm24_avg_prompt_tok_per_q": 76783.4,
+  "kg_llm24_avg_comp_tok_per_q": 345.8,
+  "extract_sec_total": 791.3,
+  "extract_sec_per_q": 0.4655,
+  "build_both_sec_total": 407.3,
+  "build_per_graph_sec_per_q": 0.1198
+}
