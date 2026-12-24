@@ -4,6 +4,7 @@ The two graph steps of an upgrade run, each done once per dataset on one GPU:
 
   extract : entities and relations of every passage. English also writes the inputs of the original 24-call
             agent->entity selection, which the batch LLM runner then answers.
+  inputs  : only those inputs, when the entities come from an earlier run.
   build   : the original and the upgraded graph of every question, embedded and saved for `router_cv.py`.
 """
 import argparse
@@ -91,27 +92,34 @@ def extract(args):
     write_json({q["qid"]: results[q["_slot"]] for q in questions}, os.path.join(folder, "extract.json"))
 
     if args.links:
-        # A dry pass through the graph builder records exactly what the original code would send to the LLM.
-        agents = load_agents(None)
-        inputs = {}
-
-        class Recorder:
-            use_llm = True
-
-            def __init__(self):
-                self.seen = None
-
-            def choose(self, agent, question, context, entity_names, entity_meta, **_):
-                self.seen = dict(question=question, context=context, names=entity_names, meta=entity_meta)
-                return []
-
-        for q in questions:
-            rec = Recorder()
-            ents, inc, triples = results[q["_slot"]]
-            build_graph_qa(_sample(q), None, None, agents[:1], rec, preextracted=(ents, inc, triples), max_agent_workers=1)
-            inputs[q["qid"]] = rec.seen
-        write_json(inputs, os.path.join(folder, "link_inputs.json"))
+        write_link_inputs(folder, questions, {q["qid"]: results[q["_slot"]] for q in questions})
     write_json({"seconds": round(time.time() - t0, 1), "passages": len(texts)}, os.path.join(folder, "extract.done"))
+
+
+def write_link_inputs(folder, questions, extracted):
+    """A dry pass through the graph builder records exactly what the original code would send to the LLM."""
+    agents, inputs = load_agents(None), {}
+
+    class Recorder:
+        use_llm = True
+
+        def __init__(self):
+            self.seen = None
+
+        def choose(self, agent, question, context, entity_names, entity_meta, **_):
+            self.seen = dict(question=question, context=context, names=entity_names, meta=entity_meta)
+            return []
+
+    for q in questions:
+        rec = Recorder()
+        build_graph_qa(_sample(q), None, None, agents[:1], rec, preextracted=tuple(extracted[q["qid"]]), max_agent_workers=1)
+        inputs[q["qid"]] = rec.seen
+    write_json(inputs, os.path.join(folder, "link_inputs.json"))
+
+
+def link_inputs(args):
+    folder = os.path.join(args.work, args.task)
+    write_link_inputs(folder, read_json(os.path.join(folder, "questions.json")), read_json(os.path.join(folder, "extract.json")))
 
 
 def _sample(q):
@@ -161,6 +169,8 @@ def build(args):
     qtype = question_types(args, questions)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     wide = graph_agents(args.llms.split(","))
+    chosen = graph_agents(BASE_LLMS)                         # agents whose entities an LLM chose
+    english = args.lang == "en"
     t0 = time.time()
 
     def pre(q):
@@ -175,13 +185,15 @@ def build(args):
         return d
 
     # --- Original graph. English: 24 LLM selections per question + BERT. Vietnamese: the same layout without LLM calls + E5.
-    original_embedder = HFBertEmbedder(BERT if args.links else E5, pooling="mean", max_length=256, batch_size=256, device=device)
-    upgraded_embedder = HFBertEmbedder(E5, pooling="mean", max_length=256, batch_size=256, device=device) if args.links else original_embedder
+    # --- With `links`, also the original graph with LLM selections + E5, which is the same in both languages.
+    original_embedder = HFBertEmbedder(BERT if english else E5, pooling="mean", max_length=256, batch_size=256, device=device)
+    upgraded_embedder = HFBertEmbedder(E5, pooling="mean", max_length=256, batch_size=256, device=device) if english else original_embedder
     for e in (original_embedder, upgraded_embedder):
         e.cache_limit = 10 ** 9
 
     ent_ids = [normalize_space(e["id"]) for q in questions for e in extracted[q["qid"]][0]]
-    warm(original_embedder, ent_ids + [a["id"] for a in wide] + ["QUESTION::q"])
+    for e in {id(e): e for e in (original_embedder, upgraded_embedder)}.values():
+        warm(e, ent_ids + [a["id"] for a in wide] + ["QUESTION::q"])
     typed = [e for q in questions for e in extracted[q["qid"]][0] if e.get("type") != "REL"]
     warm(upgraded_embedder, [normalize_space(q["question"]) for q in questions], role="query")
     warm(upgraded_embedder, [_entity_rich_text(e) for q in questions for e in extracted[q["qid"]][0]]
@@ -190,12 +202,22 @@ def build(args):
     print(f"[build] {args.task}: texts embedded in {time.time()-t0:.0f}s", flush=True)
 
     replies = read_replies(args.work, args.task, "links") if args.links else {}
-    original, upgraded, missing = [], [], 0
+    original, original_e5, formula, upgraded, missing = [], [], [], [], 0
     for q in questions:
         if args.links:
             got = replies.get(q["qid"], {})
             missing += 24 - len(got)
-            g = build_graph_qa(_sample(q), None, None, load_agents_once(), ReplayLinkConnector(got), preextracted=pre(q), max_agent_workers=1)
+            # The request names the LLM, the role and the strategy of the agent. The written-reasoning agents share all
+            # three with `cot`, so asking for them again would send the same text.
+            got.update({agent_id(b, REASON): got[agent_id(b, "cot")] for b in BASE_LLMS if agent_id(b, "cot") in got})
+
+            def replayed():
+                return build_graph_qa(_sample(q), None, None, chosen, ReplayLinkConnector(got), preextracted=pre(q), max_agent_workers=1)
+            original_e5.append(finish(replayed(), q, upgraded_embedder, "id_only", False, False))
+        if english:
+            g = replayed()
+            f = build_graph_qa(_sample(q), None, original_embedder, wide, None, preextracted=pre(q), kg_mode="zero_llm")
+            formula.append(finish(f, q, original_embedder, "id_only", False, False))
         else:
             g = build_graph_qa(_sample(q), None, original_embedder, wide, None, preextracted=pre(q), kg_mode="zero_llm")
         original.append(finish(g, q, original_embedder, "id_only", False, False))
@@ -205,25 +227,19 @@ def build(args):
     os.makedirs(args.graphs, exist_ok=True)
     torch.save(original, os.path.join(args.graphs, f"{args.task}_original.pt"))
     torch.save(upgraded, os.path.join(args.graphs, f"{args.task}_upgraded.pt"))
+    if formula:
+        torch.save(formula, os.path.join(args.graphs, f"{args.task}_original_formula.pt"))
+    if original_e5:
+        torch.save(original_e5, os.path.join(args.graphs, f"{args.task}_original_e5.pt"))
     write_json({"seconds": round(time.time() - t0, 1), "questions": len(questions), "missing_link_replies": missing},
                os.path.join(folder, "build.done"))
-    print(f"[build] {args.task}: {len(questions)} questions, two graphs each, in {time.time()-t0:.0f}s"
+    print(f"[build] {args.task}: {len(questions)} questions, {2 + bool(original_e5) + bool(formula)} graphs each, in {time.time()-t0:.0f}s"
           + (f" ({missing} link replies missing, filled by the fallback rule)" if missing else ""), flush=True)
-
-
-_AGENTS = None
-
-
-def load_agents_once():
-    global _AGENTS
-    if _AGENTS is None:
-        _AGENTS = load_agents(None)
-    return _AGENTS
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("step", choices=["extract", "build"])
+    p.add_argument("step", choices=["extract", "inputs", "build"])
     p.add_argument("--work", required=True)
     p.add_argument("--task", required=True)
     p.add_argument("--lang", required=True, choices=["en", "vi"])
@@ -232,4 +248,4 @@ if __name__ == "__main__":
     p.add_argument("--graphs", default="/tmp/graphs")
     p.add_argument("--use_stanza", type=int, default=1)
     a = p.parse_args()
-    extract(a) if a.step == "extract" else build(a)
+    {"extract": extract, "inputs": link_inputs, "build": build}[a.step](a)

@@ -16,6 +16,7 @@ import glob
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -37,7 +38,10 @@ T0 = time.time()
 # What is compared
 # --------------------------------------------------------------------------------------------------
 RUNS = {"hotpotqa": ["hotpotqa"], "vimqa": ["vimqa"], "single": ["newsqa", "viquad"],
-        "vi_reasoning": ["vimqa", "viquad"]}                 # run 2 and the ViQuAD half of run 3 with a repaired prompt, see --reuse
+        "vi_reasoning": ["vimqa", "viquad"],                 # run 2 and the ViQuAD half of run 3 with a repaired prompt, see --reuse
+        "fill_vimqa": ["vimqa"],                             # what the runs above left out, so all datasets share one set of
+        "fill_rest": ["viquad", "hotpotqa", "newsqa"],       # teams, readings and routers. Both need --reuse and --redo none
+        "fill_formula": ["hotpotqa", "newsqa"]}              # English routers on formula edges; needs --reuse and --redo none
 EN_SPLITS = [("train", 0, 500), ("validation", 0, 200)]
 VI_SPLITS = [("train", 0, 500), ("validation", 0, 100), ("test", 0, 100)]
 LEAN = ("raw", REASON)
@@ -48,12 +52,12 @@ TASKS = {
                      llms=BASE_LLMS, direct={"cut": SETTINGS, "graph": SETTINGS, "tfidf": ("raw",), "full": ("raw",)}, reason=("graph",)),
     "newsqa": dict(lang="en", budget=3500, splits=EN_SPLITS, readings=("cut", "full"), links=True,
                    llms=BASE_LLMS, direct={"cut": SETTINGS, "full": SETTINGS}, reason=("full",)),
-    "vimqa": dict(lang="vi", budget=4000, splits=VI_SPLITS, readings=("cut", "graph"), links=False,
-                  llms=BASE_LLMS + ("vylinh_3b",), direct={"cut": ("raw",), "graph": ("raw",), "tfidf": ("raw",), "full": ("raw",)},
+    "vimqa": dict(lang="vi", budget=4000, splits=VI_SPLITS, readings=("cut", "graph"), links=True,
+                  llms=BASE_LLMS + ("vylinh_3b",), direct={"cut": SETTINGS, "graph": SETTINGS, "tfidf": ("raw",), "full": ("raw",)},
                   reason=("cut", "graph"), skip={("phi3p5_mini", "tfidf"), ("phi3p5_mini", "full"), ("vylinh_3b", "cut"),
                                                  ("vylinh_3b", "tfidf"), ("vylinh_3b", "full")}),
-    "viquad": dict(lang="vi", budget=3500, splits=VI_SPLITS, readings=("cut",), links=False,
-                   llms=BASE_LLMS, direct={"cut": ("raw",)}, reason=("cut",)),
+    "viquad": dict(lang="vi", budget=3500, splits=VI_SPLITS, readings=("cut",), links=True,
+                   llms=BASE_LLMS, direct={"cut": SETTINGS}, reason=("cut",)),
 }
 
 # Seconds of one T4 per answer on a 3,500-character text, used to share the work and to show the time left. As soon as a
@@ -173,7 +177,7 @@ class Run:
                 main = view in cfg["readings"]
                 prio = (10 if view == first else 12) if main else 30
                 self.add_chunks(task, "direct", llm, view, ("raw",), prio, qids)
-                rest = tuple(s for s in settings if s != "raw")
+                rest = tuple(s for s in settings if s != "raw") if llm in BASE_LLMS else ()      # added models only answer directly
                 if rest:
                     self.add_chunks(task, "direct", llm, view, rest, 20 if view == first else 22, qids)
             for view in cfg["reason"]:
@@ -199,8 +203,17 @@ class Run:
         found = [p for root in self.a.reuse for p in sorted(glob.glob(os.path.join(root, "**", task, "questions.json"), recursive=True))]
         if not found:
             sys.exit(f"Không tìm thấy kết quả cũ của {task} trong {self.a.reuse}. Hãy gắn output của run trước rồi chạy lại")
-        old = os.path.dirname(os.path.dirname(found[0]))
-        with open(found[0], encoding="utf-8") as f:
+
+        def rank(path):                                      # the run with repaired answers comes before the run it repairs
+            info = os.path.join(os.path.dirname(os.path.dirname(path)), "run.json")
+            if not os.path.exists(info):
+                return False, False
+            with open(info, encoding="utf-8") as f:
+                info = json.load(f)
+            return info["mode"] == "FULL", bool(info.get("redo"))
+        best = max(found, key=rank)
+        old = os.path.dirname(os.path.dirname(best))
+        with open(best, encoding="utf-8") as f:
             before = {q["qid"]: q for q in json.load(f)}
         # An old answer only counts when the agents read exactly the same text.
         same = {i for i, q in mine.items() if i in before and before[i]["views"] == q["views"] and before[i]["context"] == q["context"]}
@@ -222,13 +235,20 @@ class Run:
             with open(timing, encoding="utf-8") as f, open(os.path.join(self.work, "llm_timing.jsonl"), "a", encoding="utf-8") as out:
                 out.writelines(line for line in f if json.loads(line)["task"] == task and json.loads(line)["kind"] != self.a.redo)
         extract = os.path.join(old, task, "extract.json")
-        if os.path.exists(extract) and not TASKS[task]["links"]:
+        if os.path.exists(extract):
             with open(extract, encoding="utf-8") as f:
                 entities = json.load(f)
             if set(mine) <= same & set(entities):
                 write_json({i: entities[i] for i in mine}, os.path.join(self.work, task, "extract.json"))
                 self.has_extract.add(task)
-        log(f"{task}: {n} answers{' and the entities' if task in self.has_extract else ''} taken from {old}, only '{self.a.redo}' is asked again")
+        routers = 0
+        if set(mine) == set(before) == same and self.a.redo == "none":
+            # Same questions and same answers: routers that are already trained are kept, `make_tables` checks their answers.
+            for path in glob.glob(os.path.join(old, "router", f"table_{task}_*.json")) + glob.glob(os.path.join(old, "router", "out", f"{task}__*")):
+                shutil.copy(path, os.path.join(self.work, os.path.relpath(path, old)))
+                routers += path.endswith(".npz")
+        log(f"{task}: {n} answers{' and the entities' if task in self.has_extract else ''} taken from {old}, {routers} trained routers kept"
+            + ("" if self.a.redo == "none" else f", only '{self.a.redo}' is asked again"))
 
     def chunks(self, llm=None, state="json"):
         return sorted(glob.glob(os.path.join(self.work, "jobs", llm or "*", f"*.{state}")))
@@ -283,6 +303,13 @@ class Run:
     def job_extract(self, task, gpu):
         cfg = TASKS[task]
         if task in self.has_extract:
+            asked = [(q["qid"], agent_id(b, s)) for q in self.questions[task] for b in BASE_LLMS for s in SETTINGS] if cfg["links"] else []
+            if any((task, q, "qwen2p5_3b", a, "original", "links") not in self.have for q, a in asked):
+                rc, sec = self.sh(f"inputs_{task}", ["scripts/graph_stage.py", "inputs", "--work", self.work, "--task", task, "--lang", cfg["lang"]], gpu)
+                if rc:
+                    return self.give_up_graphs(task)
+                with self.lock:
+                    self.add_chunks(task, "links", "qwen2p5_3b", "original", [agent_id(b, s) for b in BASE_LLMS for s in SETTINGS], 4)
             with self.lock:
                 self.extracted.add(task)
             return
@@ -501,7 +528,7 @@ if __name__ == "__main__":
     p.add_argument("--gpus", type=int, default=2)
     p.add_argument("--trainers", type=int, default=2, help="Router training processes per GPU")
     p.add_argument("--reuse", nargs="*", default=[], help="Folders with the output of finished runs whose answers are taken over")
-    p.add_argument("--redo", default=REASON, help="With --reuse: the kind of answers that is asked again")
+    p.add_argument("--redo", default=REASON, help="With --reuse: the kind of answers that is asked again, or none")
     p.add_argument("--test_n", type=int, default=4, help="Questions of a TEST run, the longest passages come on top")
     a = p.parse_args()
     a.work = a.work or f"/kaggle/working/{a.run}"

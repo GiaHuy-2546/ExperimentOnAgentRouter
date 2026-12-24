@@ -31,7 +31,7 @@ from agentrouter_train.fast_router import AnswerTable, make_folds
 from agentrouter_train.routing_utils import INVALID_VOTE_ANSWERS, aggregate_answers_exact, aggregate_answers_mbr
 from agentrouter_train.text_utils import canon_for_match, f1_score
 from run_upgrade import TASKS
-from upgrade_report import EFFECT_NAMES, LLM_NAMES, VIEW_NAMES, Answers, boot, pools_of, read_json, show, usable, write_json
+from upgrade_report import EFFECT_NAMES, LLM_NAMES, VIEW_NAMES, Answers, boot, formula_router, paper_router, pools_of, read_json, show, usable, write_json
 
 ORDER = ("hotpotqa", "newsqa", "vimqa", "viquad")
 
@@ -42,8 +42,11 @@ def find_runs(roots):
     for root in roots:
         for path in sorted(glob.glob(os.path.join(root, "**", "run.json"), recursive=True)):
             info, folder = read_json(path), os.path.dirname(path)
-            new = (info["mode"] == "FULL", bool(info.get("redo")))
             for t in info["tasks"]:
+                # Of two fill runs, the later one has more trained routers for the dataset.
+                fill = info["run"].startswith("fill")
+                trained = len(glob.glob(os.path.join(folder, "router", "out", f"{t}__*.npz"))) if fill else 0
+                new = (info["mode"] == "FULL", fill, trained, bool(info.get("redo")))
                 if t not in out or new >= rank[t]:
                     out[t], rank[t] = (folder, info["mode"]), new
     return out
@@ -213,12 +216,13 @@ def main():
     for t in data:
         e = per_run[t]["effects"]
         L.append(f"| {t} | " + " | ".join(show(e[k]) if k in e else "không áp dụng" for k in ("reading_with_original_router", "router_on_current_reading", "both")) + " |")
-    L += ["", "| Bộ dữ liệu | Cách đọc | Bỏ phiếu đều | Trọng số cố định | Router gốc | Router nâng cấp | MLP | Bộ chấm đáp án |", "|---|---|---|---|---|---|---|---|"]
+    L += ["", "| Bộ dữ liệu | Cách đọc | Bỏ phiếu đều | Trọng số mỗi LLM | Trọng số mỗi agent | Router gốc | Cạnh công thức (không LLM) | Router nâng cấp | MLP | Bộ chấm đáp án |", "|---|---|---|---|---|---|---|---|---|---|"]
     for t in data:
         for name, pool in per_run[t]["pools"].items():
             if name.split("/")[0] == next(iter(pools_of(t, TASKS[t]))):
                 m = pool["methods"]
-                L.append(f"| {t} | {VIEW_NAMES[name.split('/')[1]]} | " + " | ".join(f"{m[k]['f1']:.1f}" if k in m else "" for k in ("equal", "llm_weights", "original", "upgraded", "mlp", "scorer")) + " |")
+                keys = ("equal", "llm_weights", "agent_weights", paper_router(TASKS[t]), formula_router(TASKS[t]), "upgraded", "mlp", "scorer")
+                L.append(f"| {t} | {VIEW_NAMES[name.split('/')[1]]} | " + " | ".join(f"{m[k]['f1']:.1f}" if k in m else "" for k in keys) + " |")
     figure(per_run, os.path.join(a.out, "effects.png"))
 
     out["ranking"] = ranking(data)

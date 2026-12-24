@@ -288,6 +288,7 @@ def link_messages(
     rel_triples: Optional[List[Tuple[str, str, str]]],
     k: int,
     call_model: str,
+    lang: str = "en",
 ) -> List[Dict[str, str]]:
     """The agent->entity request, shared by the live client below and by the offline batch in `scripts/llm_worker.py`."""
     ent_block = "\n".join(
@@ -302,6 +303,37 @@ def link_messages(
     )[:1500]
 
     backbone_desc = agent.get("backbone_desc", "")
+    if lang == "vi":
+        # The English request below, rule by rule. The behaviour profile of the backbone stays as it is.
+        sys = (
+            "NHIỆM VỤ:\n"
+            "- Đọc câu hỏi và ngữ cảnh để tìm các thực thể là manh mối và điểm nối giúp giải bài toán.\n"
+            "- Ưu tiên thực thể cầu nối giúp đi từ câu hỏi tới đáp án, không chỉ chọn đáp án cuối cùng.\n"
+            "- Nếu thực thể đáp án có trong danh sách ứng viên thì chọn cả nó, cùng với các thực thể manh mối.\n"
+            "Bạn PHẢI nhập vai đúng theo Hồ sơ hành vi được cho khi lựa chọn.\n"
+            "KHÔNG viết suy luận, KHÔNG giải thích, KHÔNG markdown, KHÔNG code.\n"
+            "Chỉ trả về JSON.\n"
+            "\n"
+            "QUY ĐỊNH ĐẦU RA:\n"
+            "- Một đối tượng JSON duy nhất đúng theo schema: "
+            '{"type":"object","required":["entities"],"properties":{"entities":{"type":"array","items":{"type":"string"},"minItems":1}}}\n'
+            "- Không thêm khóa khác. Không viết gì sau JSON.\n"
+            "- Mỗi phần tử PHẢI là một tên trong danh sách ứng viên (CHÉP ĐÚNG NGUYÊN VĂN, giữ dấu tiếng Việt).\n"
+            "- Số lượng: 1..TOP_K. Nếu nhiều hơn TOP_K tên phù hợp, giữ TOP_K tên tốt nhất.\n"
+            "- Tên không có trong danh sách thì BỎ (KHÔNG đổi tên). Phải còn ít nhất một phần tử.\n"
+        )
+        usr = (
+            f"CÂU HỎI:\n{question}\n\n"
+            f"NGỮ CẢNH (đã rút gọn):\n{_truncate(context, 4000)}\n\n"
+            f"THỰC THỂ ỨNG VIÊN (dùng ĐÚNG tên):\n{ent_block}\n\n"
+            f"QUAN HỆ (nếu có):\n{rel_block}\n\n"
+            f"=== Hồ sơ hành vi (hãy làm theo) ===\n{backbone_desc}\n\n"
+            f"AGENT_ROLE: {agent.get('role')}\nAGENT_STRATEGY: {agent.get('strategy')}\nTOP_K: {k}\n\n"
+            'Chỉ trả về:\n{"entities": ["<tên ứng viên chính xác>", "..."]}'
+        )
+        if "gemma" in call_model.lower():
+            return [{"role": "user", "content": f"{sys}\n\n{usr}"}]
+        return [{"role": "system", "content": sys}, {"role": "user", "content": usr}]
     sys = (
         "TASK CLARIFICATION:\n"
         "- Read the question and context to identify entities that act as clues and connectors for solving the problem.\n"

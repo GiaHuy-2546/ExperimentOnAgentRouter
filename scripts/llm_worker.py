@@ -93,7 +93,7 @@ class PromptBuilder:
             with open(os.path.join(self.work, task, "link_inputs.json"), encoding="utf-8") as f:
                 self.link_inputs[task] = json.load(f)
         x, a = self.link_inputs[task][qid], self.link_agents[agent]
-        return link_messages(a, x["question"], x["context"], x["names"], x["meta"], None, int(a["top_k"]), self.hf)
+        return link_messages(a, x["question"], x["context"], x["names"], x["meta"], None, int(a["top_k"]), self.hf, chunk["lang"])
 
     def _ids(self, chat, prefix: str):
         # Llama's template writes today's date into the prompt. A fixed date keeps runs of different days comparable.
