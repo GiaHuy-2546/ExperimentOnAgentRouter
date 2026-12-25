@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import types
+import zipfile
 from pathlib import Path
 
 import nbformat
@@ -124,6 +125,20 @@ def test_cu3():
         sc = cu3.score(w_vi, "vimqa", [{"qid": "v1", "question": "Hà Nội là thủ đô phải không?", "gold": "đúng"}])
         assert abs(sc["raw"]["f1"] - 100.0) < 1e-4 and sc["raw"]["em"] == 100.0 and sc["reason"]["f1"] == 0.0, sc
         print("  OK score() normalizes ViMQA yes/no")
+
+        # .zip resume test (both answers/... and cu_3/answers/... layouts, zero duplicates)
+        fake_in = Path(td) / "kaggle_input"
+        fake_in.mkdir()
+        zp_flat = fake_in / "cu_3_FULL.zip"
+        with zipfile.ZipFile(zp_flat, "w") as zf:
+            zf.writestr("answers/qwen3p5_9b__hotpotqa_raw.jsonl", "\n".join(json.dumps(r) for r in rows) + "\n")
+        zp_nested = fake_in / "cu_3_TEST.zip"
+        with zipfile.ZipFile(zp_nested, "w") as zf:
+            zf.writestr("cu_3/answers/qwen3p5_9b__hotpotqa_raw.jsonl", json.dumps(rows[0]) + "\n")
+        work_dir = Path(td) / "cu_3"
+        w_zip = cu3.Work(str(work_dir), "qwen3p5_9b", 9e18, include_kaggle_input=True, kaggle_input_root=str(fake_in))
+        assert len(w_zip.got) == 2, f"Expected 2 dedup zip records, got {len(w_zip.got)}"
+        print("  OK Work resumes cleanly from flat & nested .zip archives without duplicates")
 
 
 def test_evidence():
@@ -353,6 +368,17 @@ def test_moi1_pipeline_and_eval():
             }, ensure_ascii=False))
         (ans_dir / "synthetic_r2.jsonl").write_text("\n".join(r2_rows) + "\n", encoding="utf-8")
 
+        # 2b) Verify run_moi1.load_resumed supports flat & nested .zip archives cleanly
+        fake_in = root / "fake_kaggle_input"
+        fake_in.mkdir()
+        with zipfile.ZipFile(fake_in / "moi_1_FULL.zip", "w") as zf:
+            zf.writestr("answers/r2.jsonl", "\n".join(r2_rows[:2]) + "\n")
+        with zipfile.ZipFile(fake_in / "moi_1_TEST.zip", "w") as zf:
+            zf.writestr("moi_1/answers/r2.jsonl", r2_rows[0] + "\n")
+        resumed_zip, had_zip = run_moi1.load_resumed(str(work_dir), include_kaggle_input=True, kaggle_input_root=str(fake_in))
+        assert had_zip and len(resumed_zip) == len(r2_rows), (had_zip, len(resumed_zip), len(r2_rows))
+        print("  OK run_moi1.load_resumed reads flat & nested .zip archives without duplicates")
+
         # 3) Run eval_moi1.py across all 4 tasks (+ HotpotQA Pair #2)
         cmd = [
             sys.executable, str(ROOT / "scripts" / "eval_moi1.py"),
@@ -368,8 +394,15 @@ def test_moi1_pipeline_and_eval():
         assert "E-D" in summary["tasks"]["vimqa"]["comparisons_f1_ci"]
         assert summary["tasks"]["vimqa"]["vimqa_breakdown"] is not None
         assert summary["stop_verdict"]["status"] == "PROCEED_TO_MOI2"
+        # Verify Plan §3 token accounting uses pt + ct (120+8=128 per R1 call, 180+6=186 per R2 call)
+        hp_a = summary["tasks"]["hotpotqa"]["branches"]["A"]
+        hp_1 = summary["tasks"]["hotpotqa"]["branches"]["1agent"]
+        hp_g = summary["tasks"]["hotpotqa"]["branches"]["G"]
+        assert hp_1["avg_total_tokens"] == 128.0 and hp_1["avg_read_tokens"] == 120.0, hp_1
+        assert hp_a["avg_total_tokens"] == 256.0 and hp_a["avg_read_tokens"] == 240.0, hp_a
+        assert hp_g["avg_total_tokens"] == 314.0 and hp_g["avg_read_tokens"] == 230.0, hp_g
         assert (work_dir / "eval_report.md").exists()
-        print(f"  OK eval_moi1 passed | HotpotQA E={summary['tasks']['hotpotqa']['branches']['E']['f1']} vs B={summary['tasks']['hotpotqa']['branches']['B']['f1']} | verdict={summary['stop_verdict']['status']}")
+        print(f"  OK eval_moi1 passed (pt+ct verified) | HotpotQA E={summary['tasks']['hotpotqa']['branches']['E']['f1']} vs B={summary['tasks']['hotpotqa']['branches']['B']['f1']} | verdict={summary['stop_verdict']['status']}")
 
         # 4) Verify contract-mismatch rejection when a Round-2 record has a wrong view
         bad_file = ans_dir / "tamper.jsonl"
@@ -399,7 +432,10 @@ def test_notebooks():
             py_lines = [ln for ln in src.splitlines() if not ln.lstrip().startswith("!")]
             ast.parse("\n".join(py_lines), filename=f"{nb_path.name}:cell_{idx}")
         assert "make_archive" in joined and "CLEAN_LOOSE_OUTPUT" in joined and "st_size > 0" in joined
-        print(f"  OK {nb_path.relative_to(ROOT)} (nbformat valid, AST valid, zip packaging rule present)")
+        if nb_path.name == "kaggle_cu3.ipynb":
+            for pkg in ("torch_geometric", "openai", "accelerate", "transformers", "datasets"):
+                assert pkg in joined, f"Missing required pip dependency '{pkg}' in {nb_path.name}"
+        print(f"  OK {nb_path.relative_to(ROOT)} (nbformat valid, AST valid, deps & zip packaging rule present)")
 
     for meta_path in (
         ROOT / "kaggle_kernels" / "cu_3" / "kernel-metadata.json",

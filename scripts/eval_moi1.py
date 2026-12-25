@@ -310,6 +310,8 @@ def evaluate_task(task, task_dir, r2_map, id_map, include_pair2=True, seeds=3, n
         c1 = [clean_answer(r["ans"], task, q["question"]) for r, q in zip(r1_1_rec, questions)]
         pt0 = np.array([int(r.get("pt", 0)) for r in r1_0_rec], dtype=float)
         pt1 = np.array([int(r.get("pt", 0)) for r in r1_1_rec], dtype=float)
+        tot0 = np.array([int(r.get("pt", 0)) + int(r.get("ct", 0)) for r in r1_0_rec], dtype=float)
+        tot1 = np.array([int(r.get("pt", 0)) + int(r.get("ct", 0)) for r in r1_1_rec], dtype=float)
         agree_mask = np.array([answers_agree(c0[i], c1[i], task, questions[i]["question"]) for i in range(n)], dtype=bool)
 
         # Branch A: Round-1 pair + scorer
@@ -326,7 +328,7 @@ def evaluate_task(task, task_dir, r2_map, id_map, include_pair2=True, seeds=3, n
             "f1": round(100 * float(a_f1.mean()), 2),
             "em": round(100 * float(a_em.mean()), 2),
             "avg_calls": 2.0,
-            "avg_prompt_tokens": round(float((pt0 + pt1).mean()), 1),
+            "avg_total_tokens": round(float((tot0 + tot1).mean()), 1),
             "avg_read_tokens": round(float((pt0 + pt1).mean()), 1),
         }
 
@@ -342,6 +344,8 @@ def evaluate_task(task, task_dir, r2_map, id_map, include_pair2=True, seeds=3, n
             ec1 = [clean_answer(r["ans"], task, q["question"]) for r, q in zip(e1_rec, questions)]
             ept0 = np.array([int(r.get("pt", 0)) for r in e0_rec], dtype=float)
             ept1 = np.array([int(r.get("pt", 0)) for r in e1_rec], dtype=float)
+            etot0 = np.array([int(r.get("pt", 0)) + int(r.get("ct", 0)) for r in e0_rec], dtype=float)
+            etot1 = np.array([int(r.get("pt", 0)) + int(r.get("ct", 0)) for r in e1_rec], dtype=float)
             b_preds = cross_validated_answers(
                 questions,
                 [
@@ -358,14 +362,15 @@ def evaluate_task(task, task_dir, r2_map, id_map, include_pair2=True, seeds=3, n
                         b_preds[s][i] = c0[i]
             b_f1, b_em = score_predictions(b_preds, gold)
             b_calls = np.where(agree_mask, 2.0, 4.0)
-            b_pt = (pt0 + pt1) + np.where(agree_mask, 0.0, ept0 + ept1)
+            b_tot = (tot0 + tot1) + np.where(agree_mask, 0.0, etot0 + etot1)
+            b_read = (pt0 + pt1) + np.where(agree_mask, 0.0, ept0 + ept1)
             branch_f1_vec["B"], branch_em_vec["B"], branch_preds["B"] = b_f1, b_em, b_preds
             branches_out["B"] = {
                 "f1": round(100 * float(b_f1.mean()), 2),
                 "em": round(100 * float(b_em.mean()), 2),
                 "avg_calls": round(float(b_calls.mean()), 3),
-                "avg_prompt_tokens": round(float(b_pt.mean()), 1),
-                "avg_read_tokens": round(float(b_pt.mean()), 1),
+                "avg_total_tokens": round(float(b_tot.mean()), 1),
+                "avg_read_tokens": round(float(b_read.mean()), 1),
             }
 
         # Branches C, D, E, F
@@ -374,7 +379,7 @@ def evaluate_task(task, task_dir, r2_map, id_map, include_pair2=True, seeds=3, n
         for br in run_branches:
             post0 = list(c0)
             post1 = list(c1)
-            r2_pt = np.zeros(n, dtype=float)
+            r2_tot = np.zeros(n, dtype=float)
             r2_read = np.zeros(n, dtype=float)
             for i, q in enumerate(questions):
                 if agree_mask[i]:
@@ -387,7 +392,7 @@ def evaluate_task(task, task_dir, r2_map, id_map, include_pair2=True, seeds=3, n
                     raise ValueError(f"View mismatch on {task} {br} {q['qid']}: {rec0['view']} vs {view}")
                 post0[i] = clean_answer(rec0["ans"], task, q["question"])
                 post1[i] = clean_answer(rec1["ans"], task, q["question"])
-                r2_pt[i] = float(rec0.get("pt", 0)) + float(rec1.get("pt", 0))
+                r2_tot[i] = float(rec0.get("pt", 0)) + float(rec0.get("ct", 0)) + float(rec1.get("pt", 0)) + float(rec1.get("ct", 0))
                 r2_read[i] = float(rec0.get("read", rec0.get("pt", 0))) + float(rec1.get("read", rec1.get("pt", 0)))
                 if br == "D":
                     ev_d_map[i] = (tuple(rec0.get("evidence_self", [])), tuple(rec1.get("evidence_self", [])))
@@ -403,7 +408,7 @@ def evaluate_task(task, task_dir, r2_map, id_map, include_pair2=True, seeds=3, n
                         br_preds[s][i] = post0[i]
             br_f1, br_em = score_predictions(br_preds, gold)
             br_calls = np.where(agree_mask, 2.0, 4.0)
-            br_pt = pt0 + pt1 + r2_pt
+            br_tot = tot0 + tot1 + r2_tot
             br_read = pt0 + pt1 + r2_read
             key = f"{br}{suffix}"
             branch_f1_vec[key], branch_em_vec[key], branch_preds[key] = br_f1, br_em, br_preds
@@ -411,7 +416,7 @@ def evaluate_task(task, task_dir, r2_map, id_map, include_pair2=True, seeds=3, n
                 "f1": round(100 * float(br_f1.mean()), 2),
                 "em": round(100 * float(br_em.mean()), 2),
                 "avg_calls": round(float(br_calls.mean()), 3),
-                "avg_prompt_tokens": round(float(br_pt.mean()), 1),
+                "avg_total_tokens": round(float(br_tot.mean()), 1),
                 "avg_read_tokens": round(float(br_read.mean()), 1),
             }
             fl = compute_flips(questions, gold, task, (c0, c1), (post0, post1), br_preds[0], agree_mask)
@@ -433,6 +438,7 @@ def evaluate_task(task, task_dir, r2_map, id_map, include_pair2=True, seeds=3, n
         raise ValueError(f"Missing Round-1 answers for 1-agent/G ({task} {g_llm}/{g_set})")
     g_r1_ans = [clean_answer(r["ans"], task, q["question"]) for r, q in zip(g_r1_rec, questions)]
     g_r1_pt = np.array([int(r.get("pt", 0)) for r in g_r1_rec], dtype=float)
+    g_r1_tot = np.array([int(r.get("pt", 0)) + int(r.get("ct", 0)) for r in g_r1_rec], dtype=float)
     one_f1 = np.array([f1_score(g_r1_ans[i], gold[i]) for i in range(n)], dtype=float)
     one_em = np.array([exact_match(g_r1_ans[i], gold[i]) for i in range(n)], dtype=float)
     branch_f1_vec["1agent"], branch_em_vec["1agent"] = one_f1, one_em
@@ -441,19 +447,19 @@ def evaluate_task(task, task_dir, r2_map, id_map, include_pair2=True, seeds=3, n
         "f1": round(100 * float(one_f1.mean()), 2),
         "em": round(100 * float(one_em.mean()), 2),
         "avg_calls": 1.0,
-        "avg_prompt_tokens": round(float(g_r1_pt.mean()), 1),
+        "avg_total_tokens": round(float(g_r1_tot.mean()), 1),
         "avg_read_tokens": round(float(g_r1_pt.mean()), 1),
     }
 
     g_r2_ans = []
-    g_r2_pt = np.zeros(n, dtype=float)
+    g_r2_tot = np.zeros(n, dtype=float)
     g_r2_read = np.zeros(n, dtype=float)
     for i, q in enumerate(questions):
         rec = r2_map.get((task, "single", "G", 0, q["qid"]))
         if rec is None:
             raise ValueError(f"Missing Branch G answer: task={task} qid={q['qid']}")
         g_r2_ans.append(clean_answer(rec["ans"], task, q["question"]))
-        g_r2_pt[i] = float(rec.get("pt", 0))
+        g_r2_tot[i] = float(rec.get("pt", 0)) + float(rec.get("ct", 0))
         g_r2_read[i] = float(rec.get("read", rec.get("pt", 0)))
     g_f1 = np.array([f1_score(g_r2_ans[i], gold[i]) for i in range(n)], dtype=float)
     g_em = np.array([exact_match(g_r2_ans[i], gold[i]) for i in range(n)], dtype=float)
@@ -463,7 +469,7 @@ def evaluate_task(task, task_dir, r2_map, id_map, include_pair2=True, seeds=3, n
         "f1": round(100 * float(g_f1.mean()), 2),
         "em": round(100 * float(g_em.mean()), 2),
         "avg_calls": 2.0,
-        "avg_prompt_tokens": round(float((g_r1_pt + g_r2_pt).mean()), 1),
+        "avg_total_tokens": round(float((g_r1_tot + g_r2_tot).mean()), 1),
         "avg_read_tokens": round(float((g_r1_pt + g_r2_read).mean()), 1),
     }
 
@@ -581,12 +587,12 @@ def render_markdown(summary):
     for task, res in summary["tasks"].items():
         lines.append(f"## {task} (`n={res['n_questions']}`, đồng thuận vòng 1: `{100*res['agree_rate']:.1f}%`, bất đồng: `{res['n_disagree']}`)")
         lines.append("")
-        lines.append("| Nhánh | F1 | EM | Call TB | Prompt token TB | Read token TB |")
+        lines.append("| Nhánh | F1 | EM | Call TB | Tổng token (pt+ct) TB | Read token TB |")
         lines.append("| :-- | --: | --: | --: | --: | --: |")
         for k, b in res["branches"].items():
             lines.append(
                 f"| `{k}` | {b['f1']:.2f} | {b['em']:.2f} | {b['avg_calls']} | "
-                f"{b.get('avg_prompt_tokens', '-')} | {b.get('avg_read_tokens', '-')} |"
+                f"{b.get('avg_total_tokens', '-')} | {b.get('avg_read_tokens', '-')} |"
             )
         lines.append("")
         lines.append("**So sánh cặp (bootstrap 95% theo bài đọc, điểm F1):**")

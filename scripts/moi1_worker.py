@@ -95,8 +95,8 @@ class Round2PromptBuilder:
             if len(ids) > room:
                 ids, shrunk = ids[-room:], max(shrunk, 1)
 
-            # Share prefix KV cache across prompts for the same (task, branch, pair_id, passage group)
-            group = (item["task"], item["branch"], item["pair_id"], kind, item["group"])
+            # Share prefix KV cache across branches (C/D/E/F/G) on the same (task, kind, passage group)
+            group = (item["task"], kind, item["group"])
             out.append((item, ids, group, shrunk))
         return out
 

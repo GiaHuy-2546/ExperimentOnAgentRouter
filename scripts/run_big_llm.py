@@ -27,6 +27,7 @@ import tempfile
 import threading
 import time
 import warnings
+import zipfile
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
@@ -276,23 +277,46 @@ def kind_of(setting):
 
 # --------------------------------------------------------------------------------------------------
 class Work:
-    def __init__(self, folder, llm, end, include_kaggle_input=True):
+    def __init__(self, folder, llm, end, include_kaggle_input=True, kaggle_input_root="/kaggle/input"):
         self.folder, self.llm, self.end, self.lock = folder, llm, end, threading.Lock()
         self.got, self.seconds, self.calls, self.tokens_out, self.tokens_in = {}, defaultdict(float), defaultdict(int), defaultdict(int), defaultdict(int)
         self.ans_dir = os.path.join(folder, "answers")
         os.makedirs(self.ans_dir, exist_ok=True)
         base_name = os.path.basename(folder)
-        old = glob.glob(f"/kaggle/input/**/{base_name}/answers/{llm}__*.jsonl", recursive=True) if include_kaggle_input else []
+        old = glob.glob(f"{kaggle_input_root}/**/{base_name}/answers/{llm}__*.jsonl", recursive=True) if include_kaggle_input else []
+        zips = glob.glob(f"{kaggle_input_root}/**/{base_name}_*.zip", recursive=True) if include_kaggle_input else []
         local = sorted(glob.glob(os.path.join(self.ans_dir, f"{llm}__*.jsonl")))
-        had_any = bool(old or local)
+        had_any = bool(old or zips or local)
+
+        def _ingest_lines(lines):
+            for line in lines:
+                line = line.strip()
+                if not line:
+                    continue
+                r = json.loads(line)
+                self.got[r["task"], r["set"], r["qid"]] = r
+
+        # Load zipped archives from earlier sessions (when CLEAN_LOOSE_OUTPUT=True removed loose folders)
+        for zp in sorted(zips):
+            try:
+                with zipfile.ZipFile(zp, "r") as zf:
+                    for name in sorted(zf.namelist()):
+                        norm = name.replace("\\", "/")
+                        fname = os.path.basename(norm)
+                        if not norm.endswith(".jsonl") or fname.startswith(".tmp_"):
+                            continue
+                        if (norm.startswith(f"answers/{llm}__") or f"/answers/{llm}__" in norm):
+                            with zf.open(name) as f:
+                                _ingest_lines(line.decode("utf-8") for line in f)
+            except zipfile.BadZipFile:
+                log(f"WARNING: skipping corrupted resume zip {zp}")
+
         for path in sorted(old) + local:
+            if os.path.basename(path).startswith(".tmp_"):
+                continue
             with open(path, encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    r = json.loads(line)
-                    self.got[r["task"], r["set"], r["qid"]] = r
+                _ingest_lines(f)
+
         if had_any:
             # Rewrite every per-(task, set) file atomically once so repeated resumes never duplicate JSONL rows.
             by_key = defaultdict(list)
@@ -300,8 +324,8 @@ class Work:
                 by_key[t, s].append(r)
             for (t, s), rows in by_key.items():
                 self.rewrite(rows, t, s)
-            if old:
-                log(f"{len(self.got)} deduplicated answers loaded (including earlier Kaggle sessions)")
+            if old or zips:
+                log(f"{len(self.got)} deduplicated answers loaded (including earlier Kaggle sessions / zips)")
             else:
                 log(f"{len(self.got)} deduplicated answers loaded from local {self.ans_dir}")
 

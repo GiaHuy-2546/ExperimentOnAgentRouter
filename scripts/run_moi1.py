@@ -27,6 +27,7 @@ import subprocess
 import sys
 import threading
 import time
+import zipfile
 from collections import Counter, defaultdict
 
 HERE = os.path.abspath(os.path.dirname(__file__))
@@ -127,23 +128,42 @@ def locate_task_dirs(data_dir: str, tasks):
     return found
 
 
-def load_resumed(work: str, include_kaggle_input: bool = True):
-    """Load already-finished Round-2 answers from Kaggle inputs and local work folder (deduplicated)."""
+def load_resumed(work: str, include_kaggle_input: bool = True, kaggle_input_root: str = "/kaggle/input"):
+    """Load already-finished Round-2 answers from Kaggle inputs (loose folders or .zip archives) and local work folder."""
     got = {}
     base_name = os.path.basename(work)
-    old = glob.glob(f"/kaggle/input/**/{base_name}/answers/*.jsonl", recursive=True) if include_kaggle_input else []
+    old = glob.glob(f"{kaggle_input_root}/**/{base_name}/answers/*.jsonl", recursive=True) if include_kaggle_input else []
+    zips = glob.glob(f"{kaggle_input_root}/**/{base_name}_*.zip", recursive=True) if include_kaggle_input else []
     local = sorted(glob.glob(os.path.join(work, "answers", "*.jsonl")))
+
+    def _ingest_lines(lines):
+        for line in lines:
+            line = line.strip()
+            if not line:
+                continue
+            r = json.loads(line)
+            got[REC_KEY(r)] = r
+
+    for zp in sorted(zips):
+        try:
+            with zipfile.ZipFile(zp, "r") as zf:
+                for name in sorted(zf.namelist()):
+                    norm = name.replace("\\", "/")
+                    fname = os.path.basename(norm)
+                    if not norm.endswith(".jsonl") or fname.startswith(".tmp_"):
+                        continue
+                    if norm.startswith("answers/") or "/answers/" in norm:
+                        with zf.open(name) as f:
+                            _ingest_lines(line.decode("utf-8") for line in f)
+        except zipfile.BadZipFile:
+            log(f"WARNING: skipping corrupted resume zip {zp}")
+
     for path in sorted(old) + local:
         if os.path.basename(path).startswith(".tmp_"):
             continue
         with open(path, encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                r = json.loads(line)
-                got[REC_KEY(r)] = r
-    return got, bool(old)
+            _ingest_lines(f)
+    return got, bool(old or zips)
 
 
 def _gpu_info():
@@ -321,24 +341,25 @@ def plan_chunks(work: str, requests, have_keys):
         if REC_KEY(req) in have_keys:
             skipped += 1
             continue
-        grouped[(req["llm"], req["task"], req["kind"], req["branch"], req["pair_id"], req["lang"])].append(req)
+        # Combine branches C/D/E/F/G of the same (llm, task, kind) so BatchEngine shares passage prefixes.
+        grouped[(req["llm"], req["task"], req["kind"], req["lang"])].append(req)
 
     counts = Counter()
-    for (llm, task, kind, branch, pair_id, lang), items in sorted(grouped.items()):
-        # Sort by passage group & qid so KV prefix sharing works optimally inside BatchEngine
-        items.sort(key=lambda x: (x["group"], x["qid"], x["agent_idx"]))
+    for (llm, task, kind, lang), items in sorted(grouped.items()):
+        # Sort by passage group & qid so KV prefix sharing works optimally across branches inside BatchEngine.
+        items.sort(key=lambda x: (x["group"], x["qid"], x["pair_id"], x["branch"], x["agent_idx"]))
         rate = GUESS.get(llm, 0.45) * KIND_FACTOR.get(kind, 1.0) * (2.2 if lang == "vi" and llm == "phi3p5_mini" else 1.3 if lang == "vi" else 1.0)
         os.makedirs(os.path.join(jobs_dir, llm), exist_ok=True)
         for n, k in enumerate(range(0, len(items), CHUNK_SIZE)):
             part = items[k:k + CHUNK_SIZE]
-            name = f"{task}_{pair_id}_{branch}_{kind}_{n:03d}"
+            name = f"{task}_{kind}_{n:03d}"
             write_json(
                 {
                     "llm": llm,
                     "task": task,
                     "kind": kind,
-                    "branch": branch,
-                    "pair_id": pair_id,
+                    "branch": "mixed",
+                    "pair_id": "mixed",
                     "lang": lang,
                     "est": round(len(part) * rate, 1),
                     "items": part,
@@ -428,6 +449,10 @@ def main():
     p.add_argument("--allow_high_overlap", action="store_true")
     p.add_argument("--plan_only", action="store_true", help="CPU-only: run Đợt 0 diagnostics & plan chunks, do not launch GPUs")
     a = p.parse_args()
+
+    if not a.plan_only:
+        from run_confirm import check_versions
+        check_versions()
 
     work = os.path.abspath(a.work)
     os.makedirs(work, exist_ok=True)
