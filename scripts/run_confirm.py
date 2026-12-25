@@ -51,7 +51,8 @@ REVISIONS = {
     "microsoft/Phi-3.5-mini-instruct": "2fe192450127e6a83f7441aef6e3ca586c338b77",
     "unsloth/gemma-2-2b-it": "457f2e15bf550c227ce6ad86e2ec108d3e42c106",
 }
-SAME_ANSWERS, BAD_FORMAT = 0.80, 0.05                        # two full runs agreed on 93.5% of the answers; at most 3% were malformed
+SAME_ANSWERS, SAME_ENTITIES, BAD_FORMAT = 0.70, 0.80, 0.05    # at temperature 0.3 a rerun gives the same text for 93.5% of the short HotpotQA
+                                                             # answers but only 74% of the long ViQuAD ones; at most 3% were malformed
 
 
 def read_json(path):
@@ -241,7 +242,7 @@ class Confirm(Run):
     def judge(self):
         """The gate: is everything there, well formed, and the same as in the earlier runs?"""
         complete, table, got = self.count()
-        same, total, bad, entities, sets = 0, 0, 0, 0, 0
+        same, total, bad, entities, sets, same_prompt, prompts = 0, 0, 0, 0, 0, 0, 0
         for task in self.tasks:
             known = read_json(os.path.join(HERE, "confirm_gate.json"))[task]
             for n, qid in enumerate(known["questions"]):
@@ -252,6 +253,9 @@ class Confirm(Run):
                         total += 1
                         same += md5(canon_for_match(r["ans"]), 6) == text[6 * n:6 * n + 6]
                         bad += "cut_off" in r or r["ans"] == "No answer"
+                        if "prompt_tokens" in known:            # the input is not random, so its length must match exactly
+                            prompts += 1
+                            same_prompt += r.get("pt") == int(known["prompt_tokens"][key].split()[n])
             path = os.path.join(self.work, task, "extract.json")
             found = read_json(path) if os.path.exists(path) else {}
             for qid, want in zip(known["questions"], known["entities"]):
@@ -262,7 +266,9 @@ class Confirm(Run):
         checks = [("Đủ dòng", complete, "xem bảng dưới"),
                   ("Đáp án giống bản đã lưu", total and same >= SAME_ANSWERS * total, f"{same}/{total}, cần ít nhất {SAME_ANSWERS:.0%}"),
                   ("Đáp án hỏng định dạng", total and bad <= BAD_FORMAT * total, f"{bad}/{total}, cho phép tối đa {BAD_FORMAT:.0%}"),
-                  ("Bộ thực thể giống bản đã lưu", entities >= SAME_ANSWERS * sets, f"{entities}/{sets}, cần ít nhất {SAME_ANSWERS:.0%}")]
+                  ("Bộ thực thể giống bản đã lưu", entities >= SAME_ENTITIES * sets, f"{entities}/{sets}, cần ít nhất {SAME_ENTITIES:.0%}")]
+        if prompts:
+            checks.insert(1, ("Độ dài đầu vào giống bản đã lưu", same_prompt == prompts, f"{same_prompt}/{prompts}, phải khớp hết"))
         ok = all(c[1] for c in checks)
         for what, passed, note in checks:
             log(f"gate | {'ĐẠT ' if passed else 'HỎNG'} | {what}: {note}")
