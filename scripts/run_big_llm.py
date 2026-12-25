@@ -124,8 +124,22 @@ def _gpu_info():
     return {"gpu_name": ", ".join(sorted(set(names))), "gpu_count": len(names)}
 
 
+def _balanced_max_memory():
+    """Return balanced per-GPU max_memory leaving headroom on GPU 0 for embeddings/lm_head/logits."""
+    if not torch.cuda.is_available() or torch.cuda.device_count() < 2:
+        return None
+    n = torch.cuda.device_count()
+    mem = {}
+    for i in range(n):
+        total_gib = torch.cuda.get_device_properties(i).total_memory / (1024 ** 3)
+        # Keep extra headroom on GPU 0 (embeddings, lm_head, logits, activations)
+        frac = 0.65 if i == 0 else 0.78
+        mem[i] = f"{max(1.0, total_gib * frac):.1f}GiB"
+    return mem
+
+
 class Engine:
-    def __init__(self, repo, sha, dtype, streams=1, budget=24000, max_rows=24, max_model_len=MAX_MODEL_LEN):
+    def __init__(self, repo, sha, dtype, streams=1, budget=10000, max_rows=8, max_model_len=MAX_MODEL_LEN):
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
         t = time.time()
@@ -138,9 +152,10 @@ class Engine:
         load_kw = {"revision": sha, "low_cpu_mem_usage": True}
         if torch.cuda.is_available():
             load_kw["device_map"] = "auto"
-            if torch.cuda.device_count() >= 2:
-                # Reserve headroom on GPU 0 for embeddings, lm_head and logits
-                load_kw["max_memory"] = {0: "12.5GiB", 1: "14GiB"}
+            mm = _balanced_max_memory()
+            if mm is not None:
+                load_kw["max_memory"] = mm
+                log(f"Using balanced max_memory={mm}")
 
         # Compatibility across transformers 4.x (`torch_dtype`) and 5.x (`dtype`), preferring `sdpa`
         model = None
@@ -173,7 +188,14 @@ class Engine:
         last = {s[-1] for kind in ("direct", REASON) for s in KIND_CFG[kind]["stop"]}
         self.trigger = {i for i, p in enumerate(self.tok.batch_decode([[i] for i in range(len(self.tok))])) if any(c in p for c in last)}
         dev_map = sorted({str(d) for d in getattr(self.model, "hf_device_map", {"": self.device}).values()})
-        log(f"{repo} ready in {time.time() - t:.0f}s, {str(dtype).split('.')[-1]}, streams={self.streams}, budget={self.budget}, max_rows={self.max_rows}, layers on {dev_map}")
+        if torch.cuda.is_available():
+            vram = ", ".join(
+                f"gpu{i}={torch.cuda.memory_allocated(i) / (1024 ** 3):.1f}/{torch.cuda.get_device_properties(i).total_memory / (1024 ** 3):.1f}GiB"
+                for i in range(torch.cuda.device_count())
+            )
+        else:
+            vram = "cpu"
+        log(f"{repo} ready in {time.time() - t:.0f}s, {str(dtype).split('.')[-1]}, streams={self.streams}, budget={self.budget}, max_rows={self.max_rows}, layers on {dev_map} | {vram}")
 
     def _encode_chat(self, system, user, prefix):
         msgs = to_chat(self.repo, system, user)
@@ -245,6 +267,10 @@ class Engine:
         except torch.OutOfMemoryError:
             if len(batch) == 1:
                 raise
+            max_len = max(len(p) for _, p, _ in batch)
+            self.budget = max(2048, int(self.budget * 0.75))
+            self.max_rows = max(1, min(self.max_rows - 1, len(batch) // 2))
+            log(f"OOM with rows={len(batch)}, max_prompt_len={max_len}; splitting & shrinking to budget={self.budget}, max_rows={self.max_rows}")
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
@@ -382,6 +408,8 @@ class Work:
         if engine.streams <= 1:
             for item in enumerate(batches):
                 one(item)
+                if torch.cuda.is_available() and (item[0] + 1) % 20 == 0:
+                    torch.cuda.empty_cache()
         else:
             with ThreadPoolExecutor(engine.streams) as pool:
                 for _ in pool.map(one, enumerate(batches)):
@@ -444,13 +472,14 @@ def main():
     p.add_argument("--work", default="/kaggle/working/cu_3")
     p.add_argument("--hours", type=float, default=11.0, help="No new batch is started after this")
     p.add_argument("--streams", type=int, default=1, help="Concurrent batches (default 1: safe on device_map='auto')")
-    p.add_argument("--budget", type=int, default=24000, help="Max padded prompt tokens per batch")
-    p.add_argument("--max_rows", type=int, default=24, help="Max sequences per batch")
+    p.add_argument("--budget", type=int, default=10000, help="Max padded prompt tokens per batch")
+    p.add_argument("--max_rows", type=int, default=8, help="Max sequences per batch")
     p.add_argument("--dtype", default="auto", choices=["auto", "fp16", "bf16"])
     a = p.parse_args()
     folder = os.path.abspath(a.work)
     os.makedirs(folder, exist_ok=True)
     os.chdir(ROOT)
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     os.environ.update(HF_HUB_DISABLE_PROGRESS_BARS="1", HF_DATASETS_DISABLE_PROGRESS_BARS="1", TOKENIZERS_PARALLELISM="false")
     llm, sha = MODELS[a.model]
     gpu = _gpu_info()
