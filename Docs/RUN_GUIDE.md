@@ -1,5 +1,7 @@
 # Hướng dẫn chạy phần "Cũ" trên Kaggle
 
+> **Đã chạy xong cả 5 phần (25/12/2026).** Giữ lại để tra cứu. Notebook tự lấy đúng phiên bản code cũ theo commit, nên đường dẫn `scripts/...` bên trong notebook là đúng.
+
 Bạn chỉ cần mở notebook, bấm chạy, xem một dòng log rồi gửi lại output. Không phải sửa code.
 
 ## 1. Phần này để làm gì
@@ -29,7 +31,7 @@ Bốn phần này độc lập, chạy song song được. Mỗi phần chạy t
 ## 3. Cách chạy
 
 1. Mở link Kaggle được gửi, bấm *Copy & Edit*. Notebook chưa có output là đúng, vì mới được lưu chứ chưa chạy.
-   Không có link thì tải `kaggle_kernels/cu/kaggle_cu.ipynb`, import vào Kaggle, rồi sửa `PART` ở ô đầu tiên.
+   Không có link thì tải `notebooks/finished/cu/kaggle_cu.ipynb`, import vào Kaggle, rồi sửa `PART` ở ô đầu tiên.
 2. *Settings*: **GPU T4 x2**, **Internet On**. Nhìn lại hai mục này ngay trước khi chạy.
 3. *Save Version → Save & Run All (Commit)*. Đừng chỉ bấm *Run All*, vì đóng trình duyệt là mất kết quả.
 4. Sau khoảng 15 đến 20 phút, mở log và tìm dòng `CỔNG KIỂM TRA`:
@@ -59,13 +61,13 @@ Mở `report.md` trong tab *Output*. Dòng đầu cho biết kết quả:
 
 ## 6. Phần 3: Qwen3.5-9B, người nhận tự viết code
 
-Phần này là baseline "một LLM lớn, gọi một lần mỗi câu". Người nhận tự chọn thư viện và cách tối ưu. `scripts/run_big_llm.py` là bản nháp **chưa thử xong**, dùng để tham khảo hoặc bỏ qua đều được.
+Phần này là baseline "một LLM lớn, gọi một lần mỗi câu". Người nhận tự chọn thư viện và cách tối ưu. `improved/scripts/run_big_llm.py` là bản nháp **chưa thử xong**, dùng để tham khảo hoặc bỏ qua đều được.
 
 Để kết quả so được với các phần khác, cần giữ:
 
 - **Model:** `Qwen/Qwen3.5-9B`, bản `c2022362`, tắt chế độ suy nghĩ. Nếu không chạy nổi thì dùng `Qwen/Qwen3-8B` và báo cho nhóm.
-- **Bài đọc:** đúng đoạn mà các LLM nhỏ đã đọc, lấy ở `q["views"][VIEW[task]]`. Câu của tập validation lấy bằng `prepare` trong `scripts/run_upgrade.py`, câu của tập test lấy bằng `load_confirm` trong `scripts/run_confirm.py`.
-- **Prompt:** hai prompt đang có, trả lời thẳng (`raw`) và suy luận (`reason`), trong `agentrouter_train/batch_prompts.py`. Nhiệt độ 0,3.
+- **Bài đọc:** đúng đoạn mà các LLM nhỏ đã đọc, lấy ở `q["views"][VIEW[task]]`. Câu của tập validation lấy bằng `prepare` trong `improved/scripts/run_upgrade.py`, câu của tập test lấy bằng `load_confirm` trong `improved/scripts/run_confirm.py`.
+- **Prompt:** hai prompt đang có, trả lời thẳng (`raw`) và suy luận (`reason`), trong `improved/agentrouter_train/batch_prompts.py`. Nhiệt độ 0,3.
 - **Thứ tự:** chạy cả hai prompt trên tập validation, giữ prompt có F1 cao hơn cho từng bộ, rồi chỉ chạy prompt đó trên tập test.
 - **Không chấm điểm tập test.** Chỉ đếm đủ dòng.
 

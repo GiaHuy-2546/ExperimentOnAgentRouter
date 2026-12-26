@@ -21,7 +21,9 @@ Thumbs.db
 .env.*
 
 # Generated datasets, graphs, checkpoints & logs
-data/
+/data/*
+# LLM answers are shared; questions, passages and gold answers are not
+!/data/llm_answers/
 runs/
 llm_logs/
 kaggle_datasets/
