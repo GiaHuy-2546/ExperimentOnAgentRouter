@@ -52,7 +52,7 @@ from run_upgrade import TASKS, write_json
 try:
     from upgrade_report import Answers, boot, make_folds, read_json
 except ModuleNotFoundError as _e:
-    if _e.name != "torch_geometric":
+    if _e.name not in ("torch", "torch_geometric"):
         raise
 
     def read_json(path):

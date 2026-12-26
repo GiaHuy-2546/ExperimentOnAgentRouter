@@ -37,6 +37,8 @@ Repo gồm hai phần:
 | `scripts/run_confirm.py` | Cũ 1, 2a, 2b, 4: đáp án của 24 agent, đáp án suy luận, KG trên tập test |
 | `scripts/run_big_llm.py` | Cũ 3: bản nháp chưa thử xong, chỉ để tham khảo. Yêu cầu ở mục 6 của hướng dẫn chạy |
 | `scripts/run_upgrade.py` | Các run trên tập validation, đã xong |
+| `scripts/eval_action_router.py` | Router chọn hành động (dừng, hỏi thêm, trao đổi, bằng chứng KG): học và đánh giá trên CPU từ đáp án đã lưu và output Mới 1 |
+| `scripts/verify_action_router.py` | Test của router trên, không cần dữ liệu |
 | `scripts/upgrade_report.py`, `scripts/final_analysis.py` | Báo cáo của các run trên |
 
 Code của tập validation đóng băng ở commit `d6ccb9d`.

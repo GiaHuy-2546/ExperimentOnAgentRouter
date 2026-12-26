@@ -8,6 +8,7 @@ It makes no LLM call and is trained on the training folds only.
 """
 import re
 from collections import defaultdict
+from functools import lru_cache
 from typing import Dict, List, Sequence
 
 import numpy as np
@@ -30,6 +31,22 @@ def _question_kind(q: str) -> int:
     return next((i for i, w in enumerate(_QUESTION_WORDS) if w in q), len(_QUESTION_WORDS))
 
 
+@lru_cache(maxsize=2048)
+def _read_passage(question: str, context: str):
+    """What does not depend on the answers. The same question is scored again for every set of answers."""
+    text = canon_for_match(context)
+    sents = [canon_for_match(s) for s in re.split(r"(?<=[.!?])\s+", normalize_space(context))]
+    tokens = [set(s.split()) for s in sents]
+    q_all = set(canon_for_match(question).split())
+    q_words = q_all - _STOP
+    titles, paras = split_paragraphs(context)
+    order = rank_paragraphs(question, titles, paras)["graph"]
+    place = {p: r for r, p in enumerate(order)}
+    paras_c = [canon_for_match(p) for p in paras]
+    titles_c = [canon_for_match(_base_title(t)) for t in titles]
+    return text, sents, tokens, q_all, q_words, paras, place, paras_c, titles_c
+
+
 def candidate_features(question: str, context: str, answers: Sequence[str], agents: Sequence[str]):
     """Returns (feature rows, candidate answers). Empty when no agent gave a usable answer."""
     llms = sorted({parse_backbone_role(a)[0] for a in agents})
@@ -44,16 +61,7 @@ def candidate_features(question: str, context: str, answers: Sequence[str], agen
     if not who:
         return np.zeros((0, 0)), []
 
-    text = canon_for_match(context)
-    sents = [canon_for_match(s) for s in re.split(r"(?<=[.!?])\s+", normalize_space(context))]
-    tokens = [set(s.split()) for s in sents]
-    q_all = set(canon_for_match(question).split())
-    q_words = q_all - _STOP
-    titles, paras = split_paragraphs(context)
-    order = rank_paragraphs(question, titles, paras)["graph"]
-    place = {p: r for r, p in enumerate(order)}
-    paras_c = [canon_for_match(p) for p in paras]
-    titles_c = [canon_for_match(_base_title(t)) for t in titles]
+    text, sents, tokens, q_all, q_words, paras, place, paras_c, titles_c = _read_passage(question, context)
     total = sum(map(len, who.values()))
     top = max(map(len, who.values()))
 
