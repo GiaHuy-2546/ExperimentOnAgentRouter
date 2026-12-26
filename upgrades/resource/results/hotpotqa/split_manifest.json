@@ -1,0 +1,20 @@
+{
+  "task": "hotpotqa",
+  "view": "graph",
+  "budget_chars": 3500,
+  "seed": 42,
+  "counts": {
+    "train": 500,
+    "val": 200,
+    "test": 1000,
+    "total": 1700
+  },
+  "passages": {
+    "train": 500,
+    "val": 200,
+    "test": 1000
+  },
+  "test_topup_from_disjoint_train_tail": 0,
+  "long_passages_gt_budget": 1613,
+  "disjoint_verified": true
+}

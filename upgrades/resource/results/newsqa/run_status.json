@@ -1,0 +1,9 @@
+{
+  "state": "COMPLETED",
+  "complete": true,
+  "elapsed_min": 47.05,
+  "updated_at_utc": "2026-12-24T02:57:17.926462+00:00",
+  "task": "newsqa",
+  "mode": "FULL",
+  "report_dir": "/kaggle/working/work_newsqa_full/report"
+}

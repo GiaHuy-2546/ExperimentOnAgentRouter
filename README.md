@@ -11,6 +11,7 @@ Nhóm chạy lại AgentRouter với bốn LLM 2 đến 4 tỉ tham số, cải 
 | `paper_original/` | Code AgentRouter ban đầu, trước khi nhóm sửa. Không sửa thư mục này |
 | `improved/` | Code cải tiến dùng chung: engine chạy LLM theo lô, dựng KG, prompt, router, bộ chấm đáp án |
 | `upgrades/two_agent/` | Hai agent trao đổi khi khác đáp án, và router chọn hành động |
+| `upgrades/resource/` | Giảm số lần gọi LLM: bớt agent, dừng sớm (v2) |
 | `upgrades/continual/` | Học liên tục và bộ nhớ KG |
 | `data/llm_answers/` | Đáp án của các LLM, đã chạy sẵn |
 | `notebooks/finished/` | Notebook Kaggle đã chạy xong |
