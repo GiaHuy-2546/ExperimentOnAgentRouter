@@ -1,0 +1,9 @@
+{
+  "state": "COMPLETED",
+  "complete": true,
+  "elapsed_min": 53.73,
+  "updated_at_utc": "2026-12-24T03:04:02.349259+00:00",
+  "task": "hotpotqa",
+  "mode": "FULL",
+  "report_dir": "/kaggle/working/work_hotpotqa_full/report"
+}

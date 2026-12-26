@@ -1,0 +1,22 @@
+\begin{table*}[t]
+\centering
+\small
+\begin{tabular}{llccccccc}
+\toprule
+Dataset & Method & F1 (\%) & EM (\%) & $\Delta$F1 [95\% CI] & Calls/q & Lat.\ (s/q) & Tok/q & NI \\
+\midrule
+HOTPOTQA & Baseline Fixed (48) & $62.16\pm0.30$ & 46.83 & --- & 48.00 & 27.19 (real-GPU) & 39031 & Baseline \\
+HOTPOTQA & KG-ZeroLLM (24) & $61.04\pm0.57$ & 45.70 & $-1.12$ $[-2.48, +0.26]$ & 24.00 & 12.51 (batch-meas.) & 34401 & FAIL \\
+HOTPOTQA & Frozen Top-$p$ & $60.61\pm0.18$ & 44.83 & $-1.55$ $[-3.07, -0.01]$ & 11.17 & 6.16 (batch-meas.) & 15971 & FAIL \\
+HOTPOTQA & Frozen Entropy & $60.25\pm0.36$ & 44.33 & $-1.91$ $[-3.47, -0.35]$ & 7.54 & 4.34 (batch-meas.) & 10780 & FAIL \\
+HOTPOTQA & Frozen Casc. (P8_4x2) & $60.26\pm0.28$ & 44.50 & $-1.90$ $[-3.59, -0.16]$ & 2.75 & 2.87 (real-GPU) & 3888 & FAIL \\
+NEWSQA & Baseline Fixed (48) & $57.65\pm0.32$ & 37.43 & --- & 48.00 & 22.60 (real-GPU) & 36977 & Baseline \\
+NEWSQA & KG-ZeroLLM (24) & $56.63\pm0.35$ & 36.87 & $-1.01$ $[-2.32, +0.27]$ & 24.00 & 6.39 (batch-meas.) & 31833 & FAIL \\
+NEWSQA & Frozen Top-$p$ & $55.51\pm1.04$ & 34.87 & $-2.14$ $[-3.57, -0.73]$ & 3.01 & 0.89 (batch-meas.) & 3792 & FAIL \\
+NEWSQA & Frozen Entropy & $55.87\pm0.92$ & 35.57 & $-1.77$ $[-3.21, -0.35]$ & 3.98 & 1.13 (batch-meas.) & 5029 & FAIL \\
+NEWSQA & Frozen Casc. (P6_fast3x2) & $57.84\pm0.07$ & 37.07 & $+0.20$ $[-1.22, +1.61]$ & 2.56 & 1.93 (real-GPU) & 3326 & PASS \\
+\bottomrule
+\end{tabular}
+\caption{Zero-leakage validation-frozen compression evaluated on untouched passage-disjoint test sets with 10{,}000-draw paired cluster bootstrap (margin $\Delta{=}2.0$ F1). NI=PASS iff entire 95\% CI lies above $-2.0$.}
+\label{tab:resource_v2}
+\end{table*}

@@ -1,0 +1,170 @@
+{
+  "hotpotqa": {
+    "claim": "On HOTPOTQA (n=1000), the frozen compressed system uses 94.3% fewer LLM calls and 9.47x measured wall-clock speedup, but does NOT establish non-inferiority at margin Δ=2.0 F1 points (ΔF1 = -1.90, 95% CI [-3.59, -0.16], p_NI = 0.4457); we report this as a cost–accuracy trade-off.",
+    "non_inferiority": {
+      "n_questions": 1000,
+      "n_clusters": 1000,
+      "n_boot": 10000,
+      "margin_f1_pct": 2.0,
+      "base_mean_pct": 62.156,
+      "comp_mean_pct": 60.2603,
+      "diff_mean_pct": -1.8957,
+      "se_pct": 0.8746,
+      "ci_95_low_pct": -3.5876,
+      "ci_95_high_pct": -0.1635,
+      "p_non_inferiority": 0.4457,
+      "p_two_sided": 0.0312,
+      "non_inferior": false,
+      "verdict": "FAIL_REPORT_TRADEOFF"
+    },
+    "frozen_config": {
+      "split": "validation",
+      "pool_name": "P8_4x2",
+      "pool_agents": [
+        "BACKBONE::qwen2p5_3b::AGENT::raw",
+        "BACKBONE::qwen2p5_3b::AGENT::cot",
+        "BACKBONE::llama3p2_3b::AGENT::raw",
+        "BACKBONE::llama3p2_3b::AGENT::cot",
+        "BACKBONE::phi3p5_mini::AGENT::raw",
+        "BACKBONE::phi3p5_mini::AGENT::cot",
+        "BACKBONE::gemma2_2b::AGENT::raw",
+        "BACKBONE::gemma2_2b::AGENT::cot"
+      ],
+      "strategy": "early_exit_cascade",
+      "params": {
+        "k_init": 2,
+        "k_max": 6,
+        "agree_thresh": 0.8,
+        "cost_beta": 0.5,
+        "diversity_alpha": 0.45,
+        "agg": "mbr_f1"
+      },
+      "val_f1_pct": 66.3105,
+      "val_em_pct": 52.0,
+      "val_avg_calls": 2.89,
+      "val_avg_sec": 1.9637
+    },
+    "calls_reduction_pct": 94.27,
+    "measured_speedup": 9.472,
+    "has_real_gpu_bench": true,
+    "test_methods": {
+      "baseline_original_48": {
+        "strategy": "full_pool",
+        "params": {
+          "agg": "exact"
+        },
+        "pool_size": 24,
+        "n_seeds": 3,
+        "f1_mean_pct": 62.2311,
+        "f1_std_pct": 0.1045,
+        "em_mean_pct": 46.8667,
+        "em_std_pct": 0.1528,
+        "avg_calls": 48.0,
+        "avg_sec_batch_est": 18.8106,
+        "avg_tokens": 111530.1,
+        "early_exit_rate": 0.0,
+        "label": "baseline_original_48"
+      },
+      "baseline_original_fixed_48": {
+        "strategy": "full_pool",
+        "params": {
+          "agg": "exact"
+        },
+        "pool_size": 24,
+        "n_seeds": 3,
+        "f1_mean_pct": 62.156,
+        "f1_std_pct": 0.305,
+        "em_mean_pct": 46.8333,
+        "em_std_pct": 0.3055,
+        "avg_calls": 48.0,
+        "avg_sec_batch_est": 18.8106,
+        "avg_tokens": 111530.1,
+        "early_exit_rate": 0.0,
+        "label": "baseline_original_fixed_48"
+      },
+      "zerollm_24": {
+        "strategy": "full_pool",
+        "params": {
+          "agg": "exact"
+        },
+        "pool_size": 24,
+        "n_seeds": 3,
+        "f1_mean_pct": 61.04,
+        "f1_std_pct": 0.5718,
+        "em_mean_pct": 45.7,
+        "em_std_pct": 0.6557,
+        "avg_calls": 24.0,
+        "avg_sec_batch_est": 12.5095,
+        "avg_tokens": 34400.9,
+        "early_exit_rate": 0.0,
+        "label": "zerollm_24"
+      },
+      "frozen_adaptive_top_p": {
+        "strategy": "adaptive_top_p",
+        "params": {
+          "top_p": 0.7,
+          "k_min": 1,
+          "k_max": 12,
+          "diversity_alpha": 0.45,
+          "cost_beta": 0.0,
+          "agg": "exact"
+        },
+        "pool_size": 24,
+        "n_seeds": 3,
+        "f1_mean_pct": 60.6099,
+        "f1_std_pct": 0.1799,
+        "em_mean_pct": 44.8333,
+        "em_std_pct": 0.0577,
+        "avg_calls": 11.174,
+        "avg_sec_batch_est": 6.1625,
+        "avg_tokens": 15970.7,
+        "early_exit_rate": 0.0,
+        "label": "frozen_adaptive_top_p"
+      },
+      "frozen_entropy_gated": {
+        "strategy": "entropy_gated",
+        "params": {
+          "k_min": 1,
+          "k_max": 8,
+          "entropy_gamma": 1.0,
+          "diversity_alpha": 0.45,
+          "cost_beta": 0.0,
+          "agg": "exact"
+        },
+        "pool_size": 24,
+        "n_seeds": 3,
+        "f1_mean_pct": 60.25,
+        "f1_std_pct": 0.3602,
+        "em_mean_pct": 44.3333,
+        "em_std_pct": 0.2082,
+        "avg_calls": 7.535,
+        "avg_sec_batch_est": 4.3386,
+        "avg_tokens": 10779.5,
+        "early_exit_rate": 0.0,
+        "label": "frozen_entropy_gated"
+      },
+      "frozen_compressed_cascade": {
+        "strategy": "early_exit_cascade",
+        "params": {
+          "k_init": 2,
+          "k_max": 6,
+          "agree_thresh": 0.8,
+          "cost_beta": 0.5,
+          "diversity_alpha": 0.45,
+          "agg": "mbr_f1"
+        },
+        "pool_size": 8,
+        "n_seeds": 3,
+        "f1_mean_pct": 60.2603,
+        "f1_std_pct": 0.283,
+        "em_mean_pct": 44.5,
+        "em_std_pct": 0.2646,
+        "avg_calls": 2.749,
+        "avg_sec_batch_est": 1.9074,
+        "avg_tokens": 3588.5,
+        "early_exit_rate": 0.818,
+        "label": "frozen_compressed_cascade"
+      }
+    }
+  }
+}

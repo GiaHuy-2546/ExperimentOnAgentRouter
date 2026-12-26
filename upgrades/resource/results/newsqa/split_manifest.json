@@ -1,0 +1,20 @@
+{
+  "task": "newsqa",
+  "view": "full",
+  "budget_chars": 3500,
+  "seed": 42,
+  "counts": {
+    "train": 500,
+    "val": 200,
+    "test": 1000,
+    "total": 1700
+  },
+  "passages": {
+    "train": 70,
+    "val": 172,
+    "test": 401
+  },
+  "test_topup_from_disjoint_train_tail": 0,
+  "long_passages_gt_budget": 712,
+  "disjoint_verified": true
+}

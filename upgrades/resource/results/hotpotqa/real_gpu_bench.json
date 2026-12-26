@@ -1,0 +1,92 @@
+{
+  "task": "hotpotqa",
+  "n_bench_questions": 100,
+  "measurement_note": "Single-question online execution on cuda:0 with full-length prompts; model weights resident across queries (no cross-question batching).",
+  "per_model_sequential_vram": {
+    "qwen2p5_3b": {
+      "boot_sec": 49.19,
+      "peak_allocated_gib": 9.616,
+      "peak_reserved_gib": 14.348
+    },
+    "llama3p2_3b": {
+      "boot_sec": 47.44,
+      "peak_allocated_gib": 8.208,
+      "peak_reserved_gib": 10.518
+    },
+    "phi3p5_mini": {
+      "boot_sec": 60.4,
+      "peak_allocated_gib": 12.689,
+      "peak_reserved_gib": 14.389
+    },
+    "gemma2_2b": {
+      "boot_sec": 40.69,
+      "peak_allocated_gib": 7.407,
+      "peak_reserved_gib": 13.521
+    }
+  },
+  "coresident_vram_fp16": {
+    "baseline_4bb": {
+      "backbones": [
+        "qwen2p5_3b",
+        "llama3p2_3b",
+        "phi3p5_mini",
+        "gemma2_2b"
+      ],
+      "n_gpus": 2,
+      "total_allocated_gib": 23.836,
+      "total_reserved_gib": 24.223,
+      "nvidia_smi_mb": "13583, 15360\n11461, 15360"
+    },
+    "frozen_pool": {
+      "backbones": [
+        "qwen2p5_3b",
+        "llama3p2_3b",
+        "phi3p5_mini",
+        "gemma2_2b"
+      ],
+      "n_gpus": 2,
+      "total_allocated_gib": 23.836,
+      "total_reserved_gib": 24.223,
+      "nvidia_smi_mb": "13583, 15360\n11461, 15360"
+    }
+  },
+  "baseline_48": {
+    "total_sec_per_q": {
+      "mean": 27.1901,
+      "median": 26.4295,
+      "p95": 33.6814
+    },
+    "qa_sec_per_q": {
+      "mean": 19.619,
+      "median": 19.6011,
+      "p95": 21.2419
+    },
+    "kg_llm24_sec_per_q": {
+      "mean": 6.9858,
+      "median": 6.2583,
+      "p95": 13.2986
+    },
+    "graph_base_overhead_sec_per_q": 0.5853,
+    "avg_prompt_tokens_per_q": 112585.9,
+    "avg_read_tokens_per_q": 39030.8,
+    "avg_new_tokens_per_q": 478.2
+  },
+  "frozen_compressed": {
+    "total_sec_per_q": {
+      "mean": 2.8706,
+      "median": 2.3885,
+      "p95": 5.5509
+    },
+    "qa_sec_per_q": {
+      "mean": 2.2853,
+      "median": 1.8032,
+      "p95": 4.9656
+    },
+    "graph_base_overhead_sec_per_q": 0.5853,
+    "avg_prompt_tokens_per_q": 3888.5,
+    "avg_read_tokens_per_q": 3888.5,
+    "avg_new_tokens_per_q": 12.9
+  },
+  "speedup_total_mean": 9.472,
+  "read_token_reduction_pct": 90.04
+}
