@@ -127,11 +127,11 @@ PAPER_MODELS: Dict[str, Dict[str, Any]] = {
         "gpu_memory_utilization": 0.90,
         "enforce_eager": False,
         "no_system_role": True,
-        # Verified L4 (24GB) fallback via Ollama (llama.cpp CUDA, 18.96 GiB Q3_K_M + Q4_0 KV cache)
-        # Auto-falls back to verified Q2_K (14.57 GiB) if Q3_K_M cannot fit 100% on GPU
-        "l4_gguf_repo": "TheBloke/Mixtral-8x7B-Instruct-v0.1-GGUF",
-        "l4_gguf_file": "mixtral-8x7b-instruct-v0.1.Q3_K_M.gguf",
-        "l4_gguf_fallback_file": "mixtral-8x7b-instruct-v0.1.Q2_K.gguf",
+        # Verified official Ollama registry tags for L4 (22.49 GiB) — modern stacked MoE GGUF format
+        # Tier 1: mixtral:8x7b-instruct-v0.1-q3_K_S (19.03 GiB) + q4_0 KV cache
+        # Tier 2: mixtral:8x7b-instruct-v0.1-q2_K   (16.12 GiB) + q8_0 KV cache
+        "l4_ollama_tag": "mixtral:8x7b-instruct-v0.1-q3_K_S",
+        "l4_ollama_fallback_tag": "mixtral:8x7b-instruct-v0.1-q2_K",
         "l4_tokenizer": "TheBloke/Mixtral-8x7B-Instruct-v0.1-AWQ",
         "l4_max_model_len": 3072,
         "l4_parallel": 2,
@@ -361,14 +361,13 @@ def _restart_ollama_server(parallel: int, kv_type: str = "q4_0") -> None:
     print(f"[Ollama] Server started (FlashAttention=1, KV={kv_type}, parallel={parallel})", flush=True)
 
 
-def _ensure_ollama_model(cfg: Dict[str, Any], model_tag: str = "mixtral-l4") -> Tuple[str, Any, int, int]:
+def _ensure_ollama_model(cfg: Dict[str, Any]) -> Tuple[str, Any, int, int]:
     """
-    Guarantees Mixtral-8x7B loads cleanly on L4 (22.49 GiB):
-      Tier 1: Q3_K_M (18.96 GiB) + q4_0 KV cache + parallel=2 + num_ctx=3072 (~20.7 GiB total, 100% GPU)
-      Tier 2: Q2_K   (14.57 GiB) + q8_0 KV cache + parallel=4 + num_ctx=4096 (~17.0 GiB total, 100% GPU)
+    Pulls official Ollama registry Mixtral-8x7B (modern stacked MoE GGUF format) for L4 (22.49 GiB):
+      Tier 1: mixtral:8x7b-instruct-v0.1-q3_K_S (19.03 GiB) + q4_0 KV cache + parallel=2 + num_ctx=3072
+      Tier 2: mixtral:8x7b-instruct-v0.1-q2_K   (16.12 GiB) + q8_0 KV cache + parallel=4 + num_ctx=4096
     Returns: (model_tag, tokenizer, active_num_ctx, active_parallel)
     """
-    from huggingface_hub import hf_hub_download
     from transformers import AutoTokenizer
 
     if not shutil.which("ollama"):
@@ -376,26 +375,16 @@ def _ensure_ollama_model(cfg: Dict[str, Any], model_tag: str = "mixtral-l4") -> 
 
     tokenizer = AutoTokenizer.from_pretrained(cfg["l4_tokenizer"])
     tiers = [
-        (cfg["l4_gguf_file"], int(cfg.get("l4_max_model_len", 3072)), int(cfg.get("l4_parallel", 2)), "q4_0"),
+        (cfg["l4_ollama_tag"], int(cfg.get("l4_max_model_len", 3072)), int(cfg.get("l4_parallel", 2)), "q4_0"),
     ]
-    if cfg.get("l4_gguf_fallback_file"):
-        tiers.append((cfg["l4_gguf_fallback_file"], 4096, 4, "q8_0"))
+    if cfg.get("l4_ollama_fallback_tag"):
+        tiers.append((cfg["l4_ollama_fallback_tag"], 4096, 4, "q8_0"))
 
     last_err = None
-    for tier_idx, (gguf_file, num_ctx, parallel, kv_type) in enumerate(tiers, 1):
-        print(f"\n[Ollama Tier {tier_idx}] Trying {gguf_file} (num_ctx={num_ctx}, parallel={parallel}, kv={kv_type}) ...", flush=True)
+    for tier_idx, (model_tag, num_ctx, parallel, kv_type) in enumerate(tiers, 1):
+        print(f"\n[Ollama Tier {tier_idx}] Pulling official {model_tag} (num_ctx={num_ctx}, parallel={parallel}, kv={kv_type}) ...", flush=True)
         _restart_ollama_server(parallel=parallel, kv_type=kv_type)
-
-        gguf_path = os.path.realpath(hf_hub_download(repo_id=cfg["l4_gguf_repo"], filename=gguf_file))
-        print(f"[Download] Ready: {gguf_path} ({os.path.getsize(gguf_path) / (1024**3):.2f} GiB)", flush=True)
-
-        with tempfile.NamedTemporaryFile("w", suffix=".Modelfile", delete=False, encoding="utf-8") as mf:
-            mf.write(f"FROM {gguf_path}\nPARAMETER num_ctx {num_ctx}\n")
-            mf_path = mf.name
-        try:
-            subprocess.run(["ollama", "create", model_tag, "-f", mf_path], check=True)
-        finally:
-            os.unlink(mf_path)
+        subprocess.run(["ollama", "pull", model_tag], check=True)
 
         try:
             t_warm = time.time()
@@ -538,10 +527,10 @@ def run_single_model(llm_key: str, tasks: List[str], phases: List[str], out_root
     import torch
 
     vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)) if torch.cuda.is_available() else 0.0
-    use_l4_ollama = bool(cfg.get("l4_gguf_repo")) and (0.0 < vram_gb < 32.0)
+    use_l4_ollama = bool(cfg.get("l4_ollama_tag")) and (0.0 < vram_gb < 32.0)
     if use_l4_ollama:
         cfg["max_model_len"] = int(cfg["l4_max_model_len"])
-        print(f"[Auto-L4 Mode] Detected {vram_gb:.1f} GiB VRAM -> using Ollama CUDA + {cfg['l4_gguf_file']} (18.96 GiB)", flush=True)
+        print(f"[Auto-L4 Mode] Detected {vram_gb:.1f} GiB VRAM -> using official Ollama {cfg['l4_ollama_tag']}", flush=True)
 
     # Check already-completed shards before loading any model
     todo = []
