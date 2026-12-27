@@ -1,16 +1,20 @@
 # -*- coding: utf-8 -*-
 """
-Offline vLLM batch runner for Colab Pro (A100 & L4) covering the 4 original AgentRouter paper models:
-  - A100 (40GB/80GB): mixtral_8x7b  (TheBloke/Mixtral-8x7B-Instruct-v0.1-AWQ)
-  - L4   (24GB):      qwen2p5_7b    (Qwen/Qwen2.5-7B-Instruct)
-                      llama3_8b     (unsloth/llama-3-8b-Instruct)
-                      gpt_oss_20b   (openai/gpt-oss-20b)
+Offline batch inference runner for Colab Pro (L4 24GB & A100 40/80GB) covering the 4 AgentRouter paper models:
+  - mixtral_8x7b:
+      * A100 (>= 32GB VRAM): vLLM with TheBloke/Mixtral-8x7B-Instruct-v0.1-AWQ (4-bit AWQ)
+      * L4   (<  32GB VRAM): Ollama (llama.cpp CUDA + FlashAttention + Q8_0 KV cache + parallel=4)
+                             with verified TheBloke/Mixtral-8x7B-Instruct-v0.1-GGUF / mixtral-8x7b-instruct-v0.1.Q3_K_M.gguf (18.96 GB)
+  - qwen2p5_7b:   vLLM with Qwen/Qwen2.5-7B-Instruct (bf16, ~15.2 GB)
+  - llama3_8b:    vLLM with unsloth/llama-3-8b-Instruct (bf16, ~16.0 GB)
+  - gpt_oss_20b:  vLLM with openai/gpt-oss-20b (native MXFP4, ~13.8 GB, enforce_eager=True for L4 sm_89)
 
 Supports:
   - Phase 1 (`links` / llm-1): 6 strategy entity-selection calls per question -> `kg_links_{llm}.parquet`
   - Phase 2 (`answers`):       6 direct strategy QA calls per question      -> `agent_answers_{llm}.parquet`
   - Auto-resume per (model, task, phase): skips already-completed shards cleanly.
   - `--merge`: combines all 4 models' shards into repo-standard `agent_answers.parquet`, `kg_links.parquet`, `folds.csv`.
+  - `--dry-run`: builds prompts & validates templates/schemas without loading GPU weights.
 """
 
 from __future__ import annotations
@@ -22,17 +26,21 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
 import time
+import urllib.request
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
 REPO = Path(__file__).resolve().parent.parent.parent
 IMP = REPO / "improved"
 sys.path.insert(0, str(IMP))
-sys.path.insert(0, str(IMP / "scripts"))
 
 from agentrouter_train.batch_prompts import (  # noqa: E402
     KIND_CFG,
@@ -43,24 +51,87 @@ from agentrouter_train.batch_prompts import (  # noqa: E402
     parse_answer,
 )
 from agentrouter_train.llm import OpenAILLM  # noqa: E402
-from benchmark_paper_vs_improved import fast_extract_entities_and_edges  # noqa: E402
+from agentrouter_train.text_utils import normalize_space  # noqa: E402
 from graph_build.agents import STRATEGY_TEMPLATES, link_messages  # noqa: E402
 
 TASKS: Tuple[str, ...] = ("hotpotqa", "newsqa", "vimqa", "viquad")
 TASK_LANG: Dict[str, str] = {"hotpotqa": "en", "newsqa": "en", "vimqa": "vi", "viquad": "vi"}
 
+_CAP_ENTITY_RE = re.compile(
+    r"\b(?:[A-ZĐÀ-Ỹ][a-zà-ỹ0-9'-]+(?:\s+(?:of|the|in|on|at|for|and|de|van|von|al|[A-ZĐÀ-Ỹ][a-zà-ỹ0-9'-]+)){0,4})\b"
+)
+_NUM_ENTITY_RE = re.compile(r"\b\d{4}\b|\b\d+(?:[.,]\d+)?%?\b")
+_SENT_RE = re.compile(r"(?<=[.!?])\s+")
+
+
+def fast_extract_entities_and_edges(text: str, max_entities: int = 120) -> Tuple[list, list, list]:
+    """Identical lightweight EN+VI entity/co-occurrence extractor used in benchmark_paper_vs_improved.py."""
+    sents = [s.strip() for s in _SENT_RE.split(str(text or "")) if s.strip()]
+    ent_counts: Counter[str] = Counter()
+    ent_types: Dict[str, str] = {}
+    sent_ents: List[List[str]] = []
+
+    for s in sents:
+        found: List[str] = []
+        for m in _CAP_ENTITY_RE.finditer(s):
+            nm = normalize_space(m.group(0))
+            if len(nm) >= 2:
+                ent_counts[nm] += 1
+                ent_types.setdefault(nm, "ENT")
+                if nm not in found:
+                    found.append(nm)
+        for m in _NUM_ENTITY_RE.finditer(s):
+            nm = m.group(0)
+            ent_counts[nm] += 1
+            ent_types.setdefault(nm, "DATE" if (len(nm) == 4 and nm.isdigit() and 1000 <= int(nm) <= 2100) else "NUM")
+            if nm not in found:
+                found.append(nm)
+        if found:
+            sent_ents.append(found[:12])
+
+    top_ents = [nm for nm, _ in ent_counts.most_common(max_entities)]
+    top_set = set(top_ents)
+
+    ents_raw: List[Dict[str, Any]] = [
+        {"id": nm, "type": ent_types.get(nm, "ENT"), "mentions": int(ent_counts[nm])}
+        for nm in top_ents
+    ]
+    inc_edges: List[Tuple[str, str, str]] = []
+    triples: List[Tuple[str, str, str]] = []
+    rel_seen: Dict[str, int] = {}
+
+    for group in sent_ents:
+        g = [nm for nm in group if nm in top_set][:8]
+        for i in range(len(g)):
+            for j in range(i + 1, min(i + 3, len(g))):
+                a, b = g[i], g[j]
+                rel_id = f"cooc:{i}_{j}"
+                rel_seen[rel_id] = rel_seen.get(rel_id, 0) + 1
+                inc_edges.append((a, rel_id, "inc:src"))
+                inc_edges.append((rel_id, b, "inc:tgt"))
+                triples.append((a, rel_id, b))
+
+    for rel_id, cnt in rel_seen.items():
+        ents_raw.append({"id": rel_id, "type": "REL", "rel": rel_id, "mentions": cnt})
+
+    return ents_raw, inc_edges, triples
+
+
 PAPER_MODELS: Dict[str, Dict[str, Any]] = {
     "mixtral_8x7b": {
         "hf": "TheBloke/Mixtral-8x7B-Instruct-v0.1-AWQ",
-        "quantization": "awq_marlin",
+        "quantization": None,  # auto-detected from config.json (awq) on A100
         "dtype": "half",
         "max_model_len": 4096,
         "gpu_memory_utilization": 0.90,
+        "enforce_eager": False,
         "no_system_role": True,
+        # Verified L4 (24GB) fallback via Ollama (llama.cpp CUDA, 18.96 GiB Q3_K_M + Q8_0 KV cache)
         "l4_gguf_repo": "TheBloke/Mixtral-8x7B-Instruct-v0.1-GGUF",
-        "l4_gguf_file": "mixtral-8x7b-instruct-v0.1.Q3_K_S.gguf",
+        "l4_gguf_file": "mixtral-8x7b-instruct-v0.1.Q3_K_M.gguf",
         "l4_tokenizer": "TheBloke/Mixtral-8x7B-Instruct-v0.1-AWQ",
-        "l4_max_model_len": 3072,
+        "l4_max_model_len": 4096,
+        "l4_parallel": 4,
         "desc": (
             "Behavioral profile for emulation:\n"
             "- Architecture: Mixtral 8x7B sparse MoE instruction-tuned\n"
@@ -72,8 +143,9 @@ PAPER_MODELS: Dict[str, Dict[str, Any]] = {
         "hf": "Qwen/Qwen2.5-7B-Instruct",
         "quantization": None,
         "dtype": "bfloat16",
-        "max_model_len": 6144,
+        "max_model_len": 4096,
         "gpu_memory_utilization": 0.90,
+        "enforce_eager": False,
         "no_system_role": False,
         "desc": (
             "Behavioral profile for emulation:\n"
@@ -86,8 +158,9 @@ PAPER_MODELS: Dict[str, Dict[str, Any]] = {
         "hf": "unsloth/llama-3-8b-Instruct",
         "quantization": None,
         "dtype": "bfloat16",
-        "max_model_len": 6144,
+        "max_model_len": 4096,
         "gpu_memory_utilization": 0.90,
+        "enforce_eager": False,
         "no_system_role": False,
         "desc": (
             "Behavioral profile for emulation:\n"
@@ -102,6 +175,7 @@ PAPER_MODELS: Dict[str, Dict[str, Any]] = {
         "dtype": "bfloat16",
         "max_model_len": 4096,
         "gpu_memory_utilization": 0.90,
+        "enforce_eager": True,  # required on L4 (sm_89) to avoid CUDA graph / MXFP4 MoE crash
         "no_system_role": False,
         "harmony": True,
         "desc": (
@@ -134,7 +208,7 @@ def _merge_system_if_needed(msgs: List[Dict[str, str]], no_system: bool) -> List
 
 
 def _strip_harmony(text: str) -> str:
-    """If gpt-oss outputs Harmony channel markers, extract the final channel content."""
+    """Extract the final channel content if gpt-oss outputs Harmony channel tags."""
     if "<|channel|>final<|message|>" in text:
         text = text.split("<|channel|>final<|message|>")[-1]
     text = re.sub(r"<\|[^|]+\|>", "", text)
@@ -142,20 +216,25 @@ def _strip_harmony(text: str) -> str:
 
 
 def render_prompt(tokenizer, msgs: List[Dict[str, str]], prefix: str, max_prompt_tokens: int, is_harmony: bool) -> str:
+    extra_kw: Dict[str, Any] = {}
+    if is_harmony:
+        extra_kw["reasoning_effort"] = "low"
     try:
         text = tokenizer.apply_chat_template(
-            msgs, tokenize=False, add_generation_prompt=True, date_string="26 Jul 2024"
+            msgs, tokenize=False, add_generation_prompt=True, date_string="26 Jul 2024", **extra_kw
         )
     except TypeError:
-        text = tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+        try:
+            text = tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True, **extra_kw)
+        except TypeError:
+            text = tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
 
-    # For Harmony reasoning models (gpt-oss-20b), do not force raw JSON prefix before channel header
+    # For Harmony reasoning models (gpt-oss-20b), do not append raw JSON prefix before channel header
     if not is_harmony and prefix:
         text = text + prefix
 
     ids = tokenizer.encode(text, add_special_tokens=False)
     if len(ids) > max_prompt_tokens:
-        # Keep the start (instructions) and end (question + suffix) cleanly
         head = max_prompt_tokens // 3
         tail = max_prompt_tokens - head
         ids = ids[:head] + ids[-tail:]
@@ -174,7 +253,7 @@ def build_link_prompts(
     is_harmony = bool(cfg.get("harmony", False))
     no_system = bool(cfg.get("no_system_role", False))
     max_new = 384 if is_harmony else int(KIND_CFG["links"]["max_tokens"][lang])
-    max_prompt = int(cfg["max_model_len"]) - max_new - 32
+    max_prompt = int(cfg["max_model_len"]) - max_new - 64
     prefix = "" if is_harmony else str(KIND_CFG["links"]["prefix"])
 
     prompts: List[str] = []
@@ -227,7 +306,7 @@ def build_answer_prompts(
     is_harmony = bool(cfg.get("harmony", False))
     no_system = bool(cfg.get("no_system_role", False))
     max_new = 256 if is_harmony else int(KIND_CFG["direct"]["max_tokens"][lang])
-    max_prompt = int(cfg["max_model_len"]) - max_new - 32
+    max_prompt = int(cfg["max_model_len"]) - max_new - 64
     prefix = "" if is_harmony else str(KIND_CFG["direct"]["prefix"])
 
     prompts: List[str] = []
@@ -248,22 +327,185 @@ def build_answer_prompts(
     return prompts, meta_rows
 
 
-def run_single_model(llm_key: str, tasks: List[str], phases: List[str], out_root: Path) -> None:
-    import torch
-    from vllm import LLM, SamplingParams
+# ==============================================================================
+# Backend A: Ollama (llama.cpp CUDA) for Mixtral-8x7B Q3_K_M on L4 (24GB VRAM)
+# ==============================================================================
+def _ollama_alive(base_url: str = "http://127.0.0.1:11434") -> bool:
+    try:
+        with urllib.request.urlopen(f"{base_url}/api/tags", timeout=3) as r:
+            return r.status == 200
+    except Exception:
+        return False
 
+
+def _ensure_ollama_model(cfg: Dict[str, Any], model_tag: str = "mixtral-q3km") -> Tuple[str, Any]:
+    from huggingface_hub import hf_hub_download
+    from transformers import AutoTokenizer
+
+    if not shutil.which("ollama"):
+        raise RuntimeError("Ollama is not installed. Run `curl -fsSL https://ollama.com/install.sh | sh` first.")
+
+    if not _ollama_alive():
+        env = os.environ.copy()
+        env["OLLAMA_FLASH_ATTENTION"] = "1"
+        env["OLLAMA_KV_CACHE_TYPE"] = "q8_0"
+        env["OLLAMA_NUM_PARALLEL"] = str(cfg.get("l4_parallel", 4))
+        env["OLLAMA_MAX_LOADED_MODELS"] = "1"
+        env["OLLAMA_KEEP_ALIVE"] = "60m"
+        log_f = open("/tmp/ollama_serve.log", "w", encoding="utf-8")
+        subprocess.Popen(["ollama", "serve"], env=env, stdout=log_f, stderr=subprocess.STDOUT)
+        for _ in range(30):
+            if _ollama_alive():
+                break
+            time.sleep(1.0)
+        if not _ollama_alive():
+            raise RuntimeError("Failed to start `ollama serve`. Check /tmp/ollama_serve.log")
+        print("[Ollama] Server started (FlashAttention=1, KV=q8_0, parallel=4)", flush=True)
+
+    print(f"[Download] Fetching verified GGUF {cfg['l4_gguf_repo']} / {cfg['l4_gguf_file']} ...", flush=True)
+    gguf_path = hf_hub_download(repo_id=cfg["l4_gguf_repo"], filename=cfg["l4_gguf_file"])
+    print(f"[Download] Ready: {gguf_path} ({os.path.getsize(gguf_path) / (1024**3):.2f} GiB)", flush=True)
+
+    with tempfile.NamedTemporaryFile("w", suffix=".Modelfile", delete=False, encoding="utf-8") as mf:
+        mf.write(f"FROM {gguf_path}\nPARAMETER num_ctx {int(cfg['l4_max_model_len'])}\n")
+        mf_path = mf.name
+    try:
+        subprocess.run(["ollama", "create", model_tag, "-f", mf_path], check=True)
+    finally:
+        os.unlink(mf_path)
+
+    tokenizer = AutoTokenizer.from_pretrained(cfg["l4_tokenizer"])
+
+    # Smoke test 1 request to preload weights onto L4 GPU and fail fast if anything is wrong
+    t_warm = time.time()
+    test_res = _ollama_generate_one(
+        model_tag,
+        '<s>[INST] Answer in JSON: What is 2+2? [/INST]{"answer": "',
+        max_tokens=16,
+        temperature=0.0,
+        stops=list(KIND_CFG["direct"]["stop"]),
+        num_ctx=int(cfg["l4_max_model_len"]),
+    )
+    print(f"[Ollama Smoke Test OK] loaded in {time.time() - t_warm:.1f}s -> sample reply={test_res['text']!r}", flush=True)
+    return model_tag, tokenizer
+
+
+def _ollama_generate_one(
+    model_tag: str,
+    prompt: str,
+    max_tokens: int,
+    temperature: float,
+    stops: Optional[List[str]],
+    num_ctx: int,
+    base_url: str = "http://127.0.0.1:11434",
+) -> Dict[str, Any]:
+    payload: Dict[str, Any] = {
+        "model": model_tag,
+        "prompt": prompt,
+        "raw": True,
+        "stream": False,
+        "options": {
+            "temperature": float(temperature),
+            "num_predict": int(max_tokens),
+            "num_ctx": int(num_ctx),
+        },
+    }
+    if stops:
+        payload["options"]["stop"] = list(stops)
+    data = json.dumps(payload).encode("utf-8")
+
+    last_err = None
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(
+                f"{base_url}/api/generate",
+                data=data,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                out = json.loads(resp.read().decode("utf-8"))
+            txt = str(out.get("response", ""))
+            done_reason = str(out.get("done_reason", "stop"))
+            # Detect whether a stop string was matched (done_reason == 'stop' and didn't hit length)
+            stop_reason = (stops[0] if (stops and done_reason == "stop") else None)
+            return {
+                "text": txt,
+                "stop_reason": stop_reason,
+                "finish_reason": "length" if done_reason == "length" else "stop",
+                "tokens_in": int(out.get("prompt_eval_count", 0) or 0),
+                "tokens_out": int(out.get("eval_count", 0) or 0),
+            }
+        except Exception as e:
+            last_err = e
+            time.sleep(1.5 * (attempt + 1))
+    raise RuntimeError(f"Ollama request failed after 3 retries: {last_err}")
+
+
+def _ollama_generate_batch(
+    model_tag: str,
+    prompts: List[str],
+    max_tokens: int,
+    temperature: float,
+    stops: Optional[List[str]],
+    num_ctx: int,
+    parallel: int = 4,
+) -> List[Dict[str, Any]]:
+    n = len(prompts)
+    results: List[Optional[Dict[str, Any]]] = [None] * n
+    t0 = time.time()
+    done = 0
+
+    def _worker(idx: int) -> Tuple[int, Dict[str, Any]]:
+        res = _ollama_generate_one(model_tag, prompts[idx], max_tokens, temperature, stops, num_ctx)
+        return idx, res
+
+    with ThreadPoolExecutor(max_workers=parallel) as pool:
+        for idx, res in pool.map(_worker, range(n)):
+            results[idx] = res
+            done += 1
+            if done % 200 == 0 or done == n:
+                elapsed = max(time.time() - t0, 1e-6)
+                rate = done / elapsed
+                eta_min = (n - done) / max(rate, 1e-6) / 60.0
+                print(f"  [Ollama] {done}/{n} ({100.0 * done / n:.1f}%) | {rate:.2f} req/s | ETA {eta_min:.1f}m", flush=True)
+    return [r for r in results if r is not None]
+
+
+# ==============================================================================
+# Unified runner (auto-picks Ollama for Mixtral on L4, vLLM for everything else)
+# ==============================================================================
+def run_single_model(llm_key: str, tasks: List[str], phases: List[str], out_root: Path, dry_run: bool = False) -> None:
     cfg = dict(PAPER_MODELS[llm_key])
     roles = load_roles()
     is_harmony = bool(cfg.get("harmony", False))
 
-    # Auto-detect VRAM: if Mixtral runs on 24GB GPU (e.g. L4), switch to Q3_K_S GGUF (~18.4 GB)
-    vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)) if torch.cuda.is_available() else 0.0
-    use_l4_gguf = bool(cfg.get("l4_gguf_repo")) and (0.0 < vram_gb < 32.0)
-    if use_l4_gguf:
-        cfg["max_model_len"] = int(cfg["l4_max_model_len"])
-        print(f"[Auto-L4 Mode] Detected {vram_gb:.1f} GB VRAM -> using 3-bit GGUF {cfg['l4_gguf_file']} (~18.4 GB)", flush=True)
+    if dry_run:
+        from transformers import AutoTokenizer
 
-    # Check if all requested shards already exist -> skip loading model completely!
+        tok_id = cfg["hf"]
+        print(f"[DRY-RUN] Checking tokenizer & prompt building for {llm_key} ({tok_id}) ...")
+        tokenizer = AutoTokenizer.from_pretrained(tok_id)
+        for task in tasks:
+            q_df = pd.read_parquet(REPO / "data" / "questions" / "validation" / task / "questions.parquet").head(2)
+            for ph in phases:
+                if ph == "links":
+                    ps, ms = build_link_prompts(q_df, task, llm_key, cfg, tokenizer)
+                else:
+                    ps, ms = build_answer_prompts(q_df, task, llm_key, cfg, roles, tokenizer)
+                max_len = max(len(tokenizer.encode(p, add_special_tokens=False)) for p in ps)
+                print(f"  [OK] {llm_key} | {task:8s} | {ph:7s} -> {len(ps)} prompts, max_tokens={max_len}")
+        return
+
+    import torch
+
+    vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)) if torch.cuda.is_available() else 0.0
+    use_l4_ollama = bool(cfg.get("l4_gguf_repo")) and (0.0 < vram_gb < 32.0)
+    if use_l4_ollama:
+        cfg["max_model_len"] = int(cfg["l4_max_model_len"])
+        print(f"[Auto-L4 Mode] Detected {vram_gb:.1f} GiB VRAM -> using Ollama CUDA + {cfg['l4_gguf_file']} (18.96 GiB)", flush=True)
+
+    # Check already-completed shards before loading any model
     todo = []
     for task in tasks:
         q_df = pd.read_parquet(REPO / "data" / "questions" / "validation" / task / "questions.parquet")
@@ -287,38 +529,30 @@ def run_single_model(llm_key: str, tasks: List[str], phases: List[str], out_root
         print(f"[DONE] All requested phases for {llm_key} are already complete!")
         return
 
-    print(f"\n================ LOADING {llm_key} ({cfg['hf']}) ================")
-    t_load = time.time()
-    if use_l4_gguf:
-        from huggingface_hub import hf_hub_download
-
-        gguf_path = hf_hub_download(repo_id=cfg["l4_gguf_repo"], filename=cfg["l4_gguf_file"])
-        llm_kwargs: Dict[str, Any] = {
-            "model": gguf_path,
-            "tokenizer": cfg["l4_tokenizer"],
-            "dtype": "half",
-            "max_model_len": int(cfg["max_model_len"]),
-            "gpu_memory_utilization": 0.94,
-            "kv_cache_dtype": "fp8",
-            "enable_prefix_caching": True,
-            "enforce_eager": True,
-            "trust_remote_code": True,
-        }
+    engine = None
+    ollama_tag = None
+    if use_l4_ollama:
+        ollama_tag, tokenizer = _ensure_ollama_model(cfg)
     else:
-        llm_kwargs = {
+        from vllm import LLM
+
+        print(f"\n================ LOADING {llm_key} ({cfg['hf']}) via vLLM ================", flush=True)
+        t_load = time.time()
+        llm_kwargs: Dict[str, Any] = {
             "model": cfg["hf"],
             "dtype": cfg["dtype"],
             "max_model_len": int(cfg["max_model_len"]),
             "gpu_memory_utilization": float(cfg["gpu_memory_utilization"]),
             "enable_prefix_caching": True,
+            "enforce_eager": bool(cfg.get("enforce_eager", False)),
             "trust_remote_code": True,
         }
         if cfg.get("quantization"):
             llm_kwargs["quantization"] = cfg["quantization"]
 
-    engine = LLM(**llm_kwargs)
-    tokenizer = engine.get_tokenizer()
-    print(f"[Loaded] {llm_key} ready in {time.time() - t_load:.1f}s", flush=True)
+        engine = LLM(**llm_kwargs)
+        tokenizer = engine.get_tokenizer()
+        print(f"[Loaded] {llm_key} ready in {time.time() - t_load:.1f}s", flush=True)
 
     for task, ph, fpath, q_df in todo:
         lang = TASK_LANG[task]
@@ -329,45 +563,57 @@ def run_single_model(llm_key: str, tasks: List[str], phases: List[str], out_root
             prompts, meta_rows = build_link_prompts(q_df, task, llm_key, cfg, tokenizer)
             max_toks = 384 if is_harmony else int(KIND_CFG["links"]["max_tokens"][lang])
             stops = None if is_harmony else list(KIND_CFG["links"]["stop"])
-            sp = SamplingParams(temperature=0.0, max_tokens=max_toks, stop=stops)
-            outputs = engine.generate(prompts, sp)
+            temp = 0.0
+        else:
+            prompts, meta_rows = build_answer_prompts(q_df, task, llm_key, cfg, roles, tokenizer)
+            max_toks = 256 if is_harmony else int(KIND_CFG["direct"]["max_tokens"][lang])
+            stops = None if is_harmony else list(KIND_CFG["direct"]["stop"])
+            temp = 0.3
 
-            records = []
-            for (qid, aid), out in zip(meta_rows, outputs):
+        if use_l4_ollama:
+            raw_outs = _ollama_generate_batch(
+                ollama_tag, prompts, max_tokens=max_toks, temperature=temp, stops=stops,
+                num_ctx=int(cfg["max_model_len"]), parallel=int(cfg.get("l4_parallel", 4)),
+            )
+        else:
+            from vllm import SamplingParams
+
+            sp = SamplingParams(temperature=temp, max_tokens=max_toks, stop=stops)
+            v_outs = engine.generate(prompts, sp)
+            raw_outs = []
+            for out in v_outs:
                 cand = out.outputs[0]
-                raw_txt = _strip_harmony(cand.text) if is_harmony else finish_reply("links", cand.text, cand.stop_reason)
+                raw_outs.append(
+                    {
+                        "text": cand.text,
+                        "stop_reason": cand.stop_reason,
+                        "finish_reason": cand.finish_reason,
+                        "tokens_in": int(len(out.prompt_token_ids)),
+                        "tokens_out": int(len(cand.token_ids)),
+                    }
+                )
+
+        records = []
+        if ph == "links":
+            for (qid, aid), r in zip(meta_rows, raw_outs):
+                raw_txt = _strip_harmony(r["text"]) if is_harmony else finish_reply("links", r["text"], r["stop_reason"])
                 records.append(
                     {
                         "qid": qid,
                         "llm": llm_key,
                         "prompt": aid,
                         "selection": raw_txt,
-                        "tokens_in": int(len(out.prompt_token_ids)),
-                        "tokens_out": int(len(cand.token_ids)),
-                        "cut_off": bool(cand.finish_reason == "length"),
+                        "tokens_in": r["tokens_in"],
+                        "tokens_out": r["tokens_out"],
+                        "cut_off": bool(r["finish_reason"] == "length"),
                         "run_id": f"colab_{llm_key}",
                     }
                 )
-            pd.DataFrame(records).to_parquet(fpath, index=False)
-            print(f"[SAVED] {fpath} ({len(records)} rows) in {time.time() - t0:.1f}s", flush=True)
-
-        elif ph == "answers":
-            prompts, meta_rows = build_answer_prompts(q_df, task, llm_key, cfg, roles, tokenizer)
-            max_toks = 256 if is_harmony else int(KIND_CFG["direct"]["max_tokens"][lang])
-            stops = None if is_harmony else list(KIND_CFG["direct"]["stop"])
-            sp = SamplingParams(temperature=0.3, max_tokens=max_toks, stop=stops)
-            outputs = engine.generate(prompts, sp)
-
-            records = []
-            for (qid, sid), out in zip(meta_rows, outputs):
-                cand = out.outputs[0]
-                if is_harmony:
-                    full_reply = _strip_harmony(cand.text)
-                else:
-                    full_reply = finish_reply("direct", cand.text, cand.stop_reason)
+        else:
+            for (qid, sid), r in zip(meta_rows, raw_outs):
+                full_reply = _strip_harmony(r["text"]) if is_harmony else finish_reply("direct", r["text"], r["stop_reason"])
                 ans = parse_answer(full_reply, lang)
                 if ans == "No answer" and is_harmony and full_reply:
-                    # Fallback if Harmony model answered in plain text instead of JSON
                     ans = OpenAILLM._limit_words(full_reply.splitlines()[-1].strip().strip('"'), 25) or "No answer"
                 records.append(
                     {
@@ -376,14 +622,15 @@ def run_single_model(llm_key: str, tasks: List[str], phases: List[str], out_root
                         "prompt": sid,
                         "answer": ans,
                         "reasoning": "",
-                        "tokens_in": int(len(out.prompt_token_ids)),
-                        "tokens_out": int(len(cand.token_ids)),
-                        "cut_off": bool(cand.finish_reason == "length"),
+                        "tokens_in": r["tokens_in"],
+                        "tokens_out": r["tokens_out"],
+                        "cut_off": bool(r["finish_reason"] == "length"),
                         "run_id": f"colab_{llm_key}",
                     }
                 )
-            pd.DataFrame(records).to_parquet(fpath, index=False)
-            print(f"[SAVED] {fpath} ({len(records)} rows) in {time.time() - t0:.1f}s", flush=True)
+
+        pd.DataFrame(records).to_parquet(fpath, index=False)
+        print(f"[SAVED] {fpath} ({len(records)} rows) in {time.time() - t0:.1f}s", flush=True)
 
 
 def merge_shards(tasks: List[str], out_root: Path) -> None:
@@ -422,12 +669,13 @@ def merge_shards(tasks: List[str], out_root: Path) -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Colab Pro vLLM runner for 4 AgentRouter paper models.")
+    ap = argparse.ArgumentParser(description="Colab Pro runner for 4 AgentRouter paper models.")
     ap.add_argument("--model", choices=list(PAPER_MODELS.keys()), help="Single model key to run in this process")
     ap.add_argument("--phases", default="links,answers", help="Comma-separated: links,answers")
     ap.add_argument("--tasks", default="hotpotqa,newsqa,vimqa,viquad")
     ap.add_argument("--out-root", default=str(REPO / "data" / "llm_answers" / "paper_models" / "validation"))
     ap.add_argument("--merge", action="store_true", help="Merge all 4 models' shards into final parquet files")
+    ap.add_argument("--dry-run", action="store_true", help="Validate tokenizers & prompt templates without GPU weights")
     args = ap.parse_args()
 
     tasks = [t.strip() for t in args.tasks.split(",") if t.strip()]
@@ -442,7 +690,7 @@ def main() -> None:
         ap.error("Specify --model <key> or --merge")
 
     phases = [p.strip() for p in args.phases.split(",") if p.strip()]
-    run_single_model(args.model, tasks, phases, out_root)
+    run_single_model(args.model, tasks, phases, out_root, dry_run=args.dry_run)
 
 
 if __name__ == "__main__":
