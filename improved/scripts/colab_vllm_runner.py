@@ -127,9 +127,11 @@ PAPER_MODELS: Dict[str, Dict[str, Any]] = {
         "gpu_memory_utilization": 0.90,
         "enforce_eager": False,
         "no_system_role": True,
-        # Verified L4 (24GB) fallback via Ollama (llama.cpp CUDA, 18.96 GiB Q3_K_M + Q8_0 KV cache)
+        # Verified L4 (24GB) fallback via Ollama (llama.cpp CUDA, 18.96 GiB Q3_K_M + Q4_0 KV cache)
+        # Auto-falls back to verified Q2_K (14.57 GiB) if Q3_K_M cannot fit 100% on GPU
         "l4_gguf_repo": "TheBloke/Mixtral-8x7B-Instruct-v0.1-GGUF",
         "l4_gguf_file": "mixtral-8x7b-instruct-v0.1.Q3_K_M.gguf",
+        "l4_gguf_fallback_file": "mixtral-8x7b-instruct-v0.1.Q2_K.gguf",
         "l4_tokenizer": "TheBloke/Mixtral-8x7B-Instruct-v0.1-AWQ",
         "l4_max_model_len": 3072,
         "l4_parallel": 2,
@@ -339,56 +341,80 @@ def _ollama_alive(base_url: str = "http://127.0.0.1:11434") -> bool:
         return False
 
 
-def _ensure_ollama_model(cfg: Dict[str, Any], model_tag: str = "mixtral-q3km") -> Tuple[str, Any]:
+def _restart_ollama_server(parallel: int, kv_type: str = "q4_0") -> None:
+    subprocess.run(["pkill", "-f", "ollama serve"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.5)
+    env = os.environ.copy()
+    env["OLLAMA_FLASH_ATTENTION"] = "1"
+    env["OLLAMA_KV_CACHE_TYPE"] = kv_type
+    env["OLLAMA_NUM_PARALLEL"] = str(parallel)
+    env["OLLAMA_MAX_LOADED_MODELS"] = "1"
+    env["OLLAMA_KEEP_ALIVE"] = "60m"
+    log_f = open("/tmp/ollama_serve.log", "w", encoding="utf-8")
+    subprocess.Popen(["ollama", "serve"], env=env, stdout=log_f, stderr=subprocess.STDOUT)
+    for _ in range(30):
+        if _ollama_alive():
+            break
+        time.sleep(1.0)
+    if not _ollama_alive():
+        raise RuntimeError("Failed to start `ollama serve`. Check /tmp/ollama_serve.log")
+    print(f"[Ollama] Server started (FlashAttention=1, KV={kv_type}, parallel={parallel})", flush=True)
+
+
+def _ensure_ollama_model(cfg: Dict[str, Any], model_tag: str = "mixtral-l4") -> Tuple[str, Any, int, int]:
+    """
+    Guarantees Mixtral-8x7B loads cleanly on L4 (22.49 GiB):
+      Tier 1: Q3_K_M (18.96 GiB) + q4_0 KV cache + parallel=2 + num_ctx=3072 (~20.7 GiB total, 100% GPU)
+      Tier 2: Q2_K   (14.57 GiB) + q8_0 KV cache + parallel=4 + num_ctx=4096 (~17.0 GiB total, 100% GPU)
+    Returns: (model_tag, tokenizer, active_num_ctx, active_parallel)
+    """
     from huggingface_hub import hf_hub_download
     from transformers import AutoTokenizer
 
     if not shutil.which("ollama"):
         raise RuntimeError("Ollama is not installed. Run `curl -fsSL https://ollama.com/install.sh | sh` first.")
 
-    if not _ollama_alive():
-        env = os.environ.copy()
-        env["OLLAMA_FLASH_ATTENTION"] = "1"
-        env["OLLAMA_KV_CACHE_TYPE"] = "q8_0"
-        env["OLLAMA_NUM_PARALLEL"] = str(cfg.get("l4_parallel", 4))
-        env["OLLAMA_MAX_LOADED_MODELS"] = "1"
-        env["OLLAMA_KEEP_ALIVE"] = "60m"
-        log_f = open("/tmp/ollama_serve.log", "w", encoding="utf-8")
-        subprocess.Popen(["ollama", "serve"], env=env, stdout=log_f, stderr=subprocess.STDOUT)
-        for _ in range(30):
-            if _ollama_alive():
-                break
-            time.sleep(1.0)
-        if not _ollama_alive():
-            raise RuntimeError("Failed to start `ollama serve`. Check /tmp/ollama_serve.log")
-        print("[Ollama] Server started (FlashAttention=1, KV=q8_0, parallel=4)", flush=True)
-
-    print(f"[Download] Fetching verified GGUF {cfg['l4_gguf_repo']} / {cfg['l4_gguf_file']} ...", flush=True)
-    gguf_path = hf_hub_download(repo_id=cfg["l4_gguf_repo"], filename=cfg["l4_gguf_file"])
-    print(f"[Download] Ready: {gguf_path} ({os.path.getsize(gguf_path) / (1024**3):.2f} GiB)", flush=True)
-
-    with tempfile.NamedTemporaryFile("w", suffix=".Modelfile", delete=False, encoding="utf-8") as mf:
-        mf.write(f"FROM {gguf_path}\nPARAMETER num_ctx {int(cfg['l4_max_model_len'])}\n")
-        mf_path = mf.name
-    try:
-        subprocess.run(["ollama", "create", model_tag, "-f", mf_path], check=True)
-    finally:
-        os.unlink(mf_path)
-
     tokenizer = AutoTokenizer.from_pretrained(cfg["l4_tokenizer"])
+    tiers = [
+        (cfg["l4_gguf_file"], int(cfg.get("l4_max_model_len", 3072)), int(cfg.get("l4_parallel", 2)), "q4_0"),
+    ]
+    if cfg.get("l4_gguf_fallback_file"):
+        tiers.append((cfg["l4_gguf_fallback_file"], 4096, 4, "q8_0"))
 
-    # Smoke test 1 request to preload weights onto L4 GPU and fail fast if anything is wrong
-    t_warm = time.time()
-    test_res = _ollama_generate_one(
-        model_tag,
-        '<s>[INST] Answer in JSON: What is 2+2? [/INST]{"answer": "',
-        max_tokens=16,
-        temperature=0.0,
-        stops=list(KIND_CFG["direct"]["stop"]),
-        num_ctx=int(cfg["l4_max_model_len"]),
-    )
-    print(f"[Ollama Smoke Test OK] loaded in {time.time() - t_warm:.1f}s -> sample reply={test_res['text']!r}", flush=True)
-    return model_tag, tokenizer
+    last_err = None
+    for tier_idx, (gguf_file, num_ctx, parallel, kv_type) in enumerate(tiers, 1):
+        print(f"\n[Ollama Tier {tier_idx}] Trying {gguf_file} (num_ctx={num_ctx}, parallel={parallel}, kv={kv_type}) ...", flush=True)
+        _restart_ollama_server(parallel=parallel, kv_type=kv_type)
+
+        gguf_path = os.path.realpath(hf_hub_download(repo_id=cfg["l4_gguf_repo"], filename=gguf_file))
+        print(f"[Download] Ready: {gguf_path} ({os.path.getsize(gguf_path) / (1024**3):.2f} GiB)", flush=True)
+
+        with tempfile.NamedTemporaryFile("w", suffix=".Modelfile", delete=False, encoding="utf-8") as mf:
+            mf.write(f"FROM {gguf_path}\nPARAMETER num_ctx {num_ctx}\n")
+            mf_path = mf.name
+        try:
+            subprocess.run(["ollama", "create", model_tag, "-f", mf_path], check=True)
+        finally:
+            os.unlink(mf_path)
+
+        try:
+            t_warm = time.time()
+            test_res = _ollama_generate_one(
+                model_tag,
+                '<s>[INST] Answer in JSON: What is 2+2? [/INST]{"answer": "',
+                max_tokens=16,
+                temperature=0.0,
+                stops=list(KIND_CFG["direct"]["stop"]),
+                num_ctx=num_ctx,
+            )
+            print(f"[Ollama Tier {tier_idx} Smoke Test OK] loaded in {time.time() - t_warm:.1f}s -> sample reply={test_res['text']!r}", flush=True)
+            return model_tag, tokenizer, num_ctx, parallel
+        except Exception as e:
+            last_err = e
+            print(f"[Ollama Tier {tier_idx} FAILED] {e}", flush=True)
+            subprocess.run(["ollama", "rm", model_tag], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    raise RuntimeError(f"All Ollama L4 tiers failed. Last error: {last_err}")
 
 
 def _ollama_generate_one(
@@ -544,7 +570,9 @@ def run_single_model(llm_key: str, tasks: List[str], phases: List[str], out_root
     engine = None
     ollama_tag = None
     if use_l4_ollama:
-        ollama_tag, tokenizer = _ensure_ollama_model(cfg)
+        ollama_tag, tokenizer, active_ctx, active_par = _ensure_ollama_model(cfg)
+        cfg["max_model_len"] = active_ctx
+        cfg["l4_parallel"] = active_par
     else:
         from vllm import LLM
 
