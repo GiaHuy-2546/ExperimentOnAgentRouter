@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -130,8 +131,8 @@ PAPER_MODELS: Dict[str, Dict[str, Any]] = {
         "l4_gguf_repo": "TheBloke/Mixtral-8x7B-Instruct-v0.1-GGUF",
         "l4_gguf_file": "mixtral-8x7b-instruct-v0.1.Q3_K_M.gguf",
         "l4_tokenizer": "TheBloke/Mixtral-8x7B-Instruct-v0.1-AWQ",
-        "l4_max_model_len": 4096,
-        "l4_parallel": 4,
+        "l4_max_model_len": 3072,
+        "l4_parallel": 2,
         "desc": (
             "Behavioral profile for emulation:\n"
             "- Architecture: Mixtral 8x7B sparse MoE instruction-tuned\n"
@@ -436,10 +437,21 @@ def _ollama_generate_one(
                 "tokens_in": int(out.get("prompt_eval_count", 0) or 0),
                 "tokens_out": int(out.get("eval_count", 0) or 0),
             }
+        except urllib.error.HTTPError as e:
+            body = ""
+            try:
+                body = e.read().decode("utf-8", errors="ignore")
+            except Exception:
+                pass
+            last_err = f"{e} | body={body[:400]}"
+            time.sleep(1.5 * (attempt + 1))
         except Exception as e:
             last_err = e
             time.sleep(1.5 * (attempt + 1))
-    raise RuntimeError(f"Ollama request failed after 3 retries: {last_err}")
+    tail_log = ""
+    if os.path.exists("/tmp/ollama_serve.log"):
+        tail_log = "\n--- /tmp/ollama_serve.log (tail) ---\n" + open("/tmp/ollama_serve.log", encoding="utf-8", errors="ignore").read()[-1500:]
+    raise RuntimeError(f"Ollama request failed after 3 retries: {last_err}{tail_log}")
 
 
 def _ollama_generate_batch(
