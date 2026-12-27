@@ -57,6 +57,10 @@ PAPER_MODELS: Dict[str, Dict[str, Any]] = {
         "max_model_len": 4096,
         "gpu_memory_utilization": 0.90,
         "no_system_role": True,
+        "l4_gguf_repo": "TheBloke/Mixtral-8x7B-Instruct-v0.1-GGUF",
+        "l4_gguf_file": "mixtral-8x7b-instruct-v0.1.Q3_K_S.gguf",
+        "l4_tokenizer": "TheBloke/Mixtral-8x7B-Instruct-v0.1-AWQ",
+        "l4_max_model_len": 3072,
         "desc": (
             "Behavioral profile for emulation:\n"
             "- Architecture: Mixtral 8x7B sparse MoE instruction-tuned\n"
@@ -245,11 +249,19 @@ def build_answer_prompts(
 
 
 def run_single_model(llm_key: str, tasks: List[str], phases: List[str], out_root: Path) -> None:
+    import torch
     from vllm import LLM, SamplingParams
 
-    cfg = PAPER_MODELS[llm_key]
+    cfg = dict(PAPER_MODELS[llm_key])
     roles = load_roles()
     is_harmony = bool(cfg.get("harmony", False))
+
+    # Auto-detect VRAM: if Mixtral runs on 24GB GPU (e.g. L4), switch to Q3_K_S GGUF (~18.4 GB)
+    vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)) if torch.cuda.is_available() else 0.0
+    use_l4_gguf = bool(cfg.get("l4_gguf_repo")) and (0.0 < vram_gb < 32.0)
+    if use_l4_gguf:
+        cfg["max_model_len"] = int(cfg["l4_max_model_len"])
+        print(f"[Auto-L4 Mode] Detected {vram_gb:.1f} GB VRAM -> using 3-bit GGUF {cfg['l4_gguf_file']} (~18.4 GB)", flush=True)
 
     # Check if all requested shards already exist -> skip loading model completely!
     todo = []
@@ -277,16 +289,32 @@ def run_single_model(llm_key: str, tasks: List[str], phases: List[str], out_root
 
     print(f"\n================ LOADING {llm_key} ({cfg['hf']}) ================")
     t_load = time.time()
-    llm_kwargs: Dict[str, Any] = {
-        "model": cfg["hf"],
-        "dtype": cfg["dtype"],
-        "max_model_len": int(cfg["max_model_len"]),
-        "gpu_memory_utilization": float(cfg["gpu_memory_utilization"]),
-        "enable_prefix_caching": True,
-        "trust_remote_code": True,
-    }
-    if cfg.get("quantization"):
-        llm_kwargs["quantization"] = cfg["quantization"]
+    if use_l4_gguf:
+        from huggingface_hub import hf_hub_download
+
+        gguf_path = hf_hub_download(repo_id=cfg["l4_gguf_repo"], filename=cfg["l4_gguf_file"])
+        llm_kwargs: Dict[str, Any] = {
+            "model": gguf_path,
+            "tokenizer": cfg["l4_tokenizer"],
+            "dtype": "half",
+            "max_model_len": int(cfg["max_model_len"]),
+            "gpu_memory_utilization": 0.94,
+            "kv_cache_dtype": "fp8",
+            "enable_prefix_caching": True,
+            "enforce_eager": True,
+            "trust_remote_code": True,
+        }
+    else:
+        llm_kwargs = {
+            "model": cfg["hf"],
+            "dtype": cfg["dtype"],
+            "max_model_len": int(cfg["max_model_len"]),
+            "gpu_memory_utilization": float(cfg["gpu_memory_utilization"]),
+            "enable_prefix_caching": True,
+            "trust_remote_code": True,
+        }
+        if cfg.get("quantization"):
+            llm_kwargs["quantization"] = cfg["quantization"]
 
     engine = LLM(**llm_kwargs)
     tokenizer = engine.get_tokenizer()
