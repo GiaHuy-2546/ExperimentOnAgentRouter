@@ -1,0 +1,134 @@
+{
+  "version": "large4-freeze-v1",
+  "freeze_date": "2026-12-28",
+  "status": "FROZEN_APPROVED",
+  "protocol": {
+    "train_split": "validation",
+    "test_split": "test",
+    "test_single_shot_eval": true,
+    "bootstrap_resamples": 4000,
+    "cluster_key": "group",
+    "vimqa_required_slices": ["all", "non_yesno", "yesno"],
+    "telemetry_source": "results/large_model/two_axis/telemetry_large4.json"
+  },
+  "pool_b_lite": {
+    "models": ["qwen2p5_7b", "llama3_8b", "gpt_oss_20b"],
+    "dropped_models": ["mixtral_8x7b"],
+    "prompts": ["raw", "cot", "react_reflect"],
+    "phases": ["answers"],
+    "kg_llm_calls": 0,
+    "logprobs": 5,
+    "temperature": 0.3,
+    "expected_test_questions": {
+      "hotpotqa": 2400,
+      "newsqa": 1500,
+      "vimqa": 1650,
+      "viquad": 1149
+    },
+    "total_test_calls": 60291,
+    "task_3x1_agents": {
+      "hotpotqa": [
+        "BACKBONE::gpt_oss_20b::AGENT::cot",
+        "BACKBONE::qwen2p5_7b::AGENT::cot",
+        "BACKBONE::llama3_8b::AGENT::react_reflect"
+      ],
+      "newsqa": [
+        "BACKBONE::qwen2p5_7b::AGENT::cot",
+        "BACKBONE::llama3_8b::AGENT::cot",
+        "BACKBONE::gpt_oss_20b::AGENT::cot"
+      ],
+      "vimqa": [
+        "BACKBONE::qwen2p5_7b::AGENT::raw",
+        "BACKBONE::llama3_8b::AGENT::raw",
+        "BACKBONE::gpt_oss_20b::AGENT::react_reflect"
+      ],
+      "viquad": [
+        "BACKBONE::qwen2p5_7b::AGENT::raw",
+        "BACKBONE::llama3_8b::AGENT::react_reflect",
+        "BACKBONE::gpt_oss_20b::AGENT::react_reflect"
+      ]
+    },
+    "task_3x2_prompts": {
+      "hotpotqa": ["cot", "react_reflect"],
+      "newsqa": ["raw", "cot"],
+      "vimqa": ["raw", "react_reflect"],
+      "viquad": ["raw", "react_reflect"]
+    }
+  },
+  "axis1_aggregator": {
+    "primary": {
+      "name": "listwise_scorer",
+      "use_rich_interactions": true,
+      "l2_softmax": 15.0,
+      "blend_weights": {
+        "softmax": 0.45,
+        "lambdarank": 0.35,
+        "mse_anchor": 0.20
+      },
+      "seeds": [0, 1, 2]
+    },
+    "zero_train_baseline": "mbr_f1",
+    "other_baselines": [
+      "best_single_val_selected",
+      "majority_vote",
+      "mse_scorer",
+      "agentrouter_formula_fixed_t4"
+    ],
+    "qwen3p5_9b_extension": {
+      "enabled": true,
+      "cache_pattern": "data/llm_answers/{split}/{task}/large_llm_answers.parquet",
+      "prompt": "raw",
+      "combos": ["9b_plus_20b_plus_7b_raw", "9b_plus_3x1"]
+    }
+  },
+  "axis1_stopping": {
+    "val_logprobs_backfill": false,
+    "primary_policy": "learned_stop",
+    "price_p": 0.005,
+    "pareto_prices": [0.0, 0.002, 0.005, 0.01, 0.02, 0.04],
+    "zero_train_cascade": {
+      "k_init": 2,
+      "tau": 0.85
+    },
+    "default_order_by_task": {
+      "hotpotqa": "strong_first_3x1",
+      "newsqa": "fast_first_3raw",
+      "vimqa": "fast_first_3x1",
+      "viquad": "fast_first_3raw"
+    },
+    "report_both_orders_pareto": true
+  },
+  "axis2_test_branches": {
+    "h1a_ppr_context_audit": true,
+    "h1b_bridge_path_scorer": false,
+    "h2a_mixed_vi_routing": {
+      "enabled": true,
+      "stream": "Mixed-VI",
+      "methods": [
+        "static_20b",
+        "static_7b",
+        "diagnostic_format_only",
+        "text_only",
+        "graph_topology_norm",
+        "text_plus_graph"
+      ]
+    },
+    "h2b_partner_routing": false,
+    "h3_continual": {
+      "enabled": true,
+      "regime": "label_free",
+      "eps_audit": [0.10, 0.15],
+      "primary_scenarios": [
+        "C1_VI_DomainFlip_ViMQA_to_ViQuAD",
+        "C2_ColdStart_Inject_20B_and_9B",
+        "C3b_SilentDegradation"
+      ],
+      "secondary_honesty_scenarios": [
+        "C1_EN_DomainFlip_Hotpot_to_NewsQA",
+        "C3a_HardDropout_WithFallback"
+      ],
+      "include_graph_vs_cue_ablation": true,
+      "seeds": 5
+    }
+  }
+}
