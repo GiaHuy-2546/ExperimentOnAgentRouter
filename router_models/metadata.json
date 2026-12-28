@@ -1,0 +1,635 @@
+{
+  "description": "Trained RouterGNN checkpoints (FP16) for all 4 combinations: {small_model, large_model} x {original, improved}.",
+  "split_protocol": "Passage-disjoint fold 0 of 5-fold CV (seed=42, val_share=0.125 of non-test split).",
+  "dtype_stored": "float16",
+  "total_models": 16,
+  "total_size_mb": 118.0,
+  "generated_at_utc": "2026-12-28T05:48:14.630095+00:00",
+  "total_seconds": 869.6,
+  "models": [
+    {
+      "path": "router_models/small_model/original/hotpotqa.pt",
+      "profile": "small_model",
+      "mode": "original",
+      "task": "hotpotqa",
+      "size_mb": 6.8,
+      "num_params": 3549335,
+      "n_train": 490,
+      "n_val": 70,
+      "n_test": 140,
+      "best_epoch": 3,
+      "total_epochs": 10,
+      "best_val_score": 0.7556,
+      "val_metric": "vote_f1",
+      "test_metrics": {
+        "K=1": {
+          "f1": 69.4,
+          "em": 59.29
+        },
+        "K=3": {
+          "f1": 69.62,
+          "em": 57.86
+        },
+        "K=5": {
+          "f1": 69.88,
+          "em": 58.57
+        },
+        "K=10": {
+          "f1": 70.03,
+          "em": 58.57
+        },
+        "K=24": {
+          "f1": 68.7,
+          "em": 57.14
+        }
+      },
+      "fp16_max_prob_diff": 2.1e-05,
+      "train_seconds": 32.3
+    },
+    {
+      "path": "router_models/small_model/improved/hotpotqa.pt",
+      "profile": "small_model",
+      "mode": "improved",
+      "task": "hotpotqa",
+      "size_mb": 7.95,
+      "num_params": 4147365,
+      "n_train": 490,
+      "n_val": 70,
+      "n_test": 140,
+      "best_epoch": 7,
+      "total_epochs": 20,
+      "best_val_score": 0.6898,
+      "val_metric": "expected_f1",
+      "test_metrics": {
+        "K=1": {
+          "f1": 66.96,
+          "em": 54.29
+        },
+        "K=3": {
+          "f1": 68.63,
+          "em": 55.71
+        },
+        "K=5": {
+          "f1": 68.34,
+          "em": 55.71
+        },
+        "K=10": {
+          "f1": 67.03,
+          "em": 54.29
+        },
+        "K=24": {
+          "f1": 69.41,
+          "em": 57.14
+        }
+      },
+      "fp16_max_prob_diff": 2.9e-05,
+      "train_seconds": 63.2
+    },
+    {
+      "path": "router_models/small_model/original/newsqa.pt",
+      "profile": "small_model",
+      "mode": "original",
+      "task": "newsqa",
+      "size_mb": 6.8,
+      "num_params": 3549335,
+      "n_train": 357,
+      "n_val": 51,
+      "n_test": 102,
+      "best_epoch": 8,
+      "total_epochs": 10,
+      "best_val_score": 0.7213,
+      "val_metric": "vote_f1",
+      "test_metrics": {
+        "K=1": {
+          "f1": 58.25,
+          "em": 37.25
+        },
+        "K=3": {
+          "f1": 56.02,
+          "em": 35.29
+        },
+        "K=5": {
+          "f1": 58.52,
+          "em": 40.2
+        },
+        "K=10": {
+          "f1": 59.3,
+          "em": 40.2
+        },
+        "K=24": {
+          "f1": 60.56,
+          "em": 42.16
+        }
+      },
+      "fp16_max_prob_diff": 7.5e-05,
+      "train_seconds": 21.8
+    },
+    {
+      "path": "router_models/small_model/improved/newsqa.pt",
+      "profile": "small_model",
+      "mode": "improved",
+      "task": "newsqa",
+      "size_mb": 7.95,
+      "num_params": 4147365,
+      "n_train": 357,
+      "n_val": 51,
+      "n_test": 102,
+      "best_epoch": 15,
+      "total_epochs": 20,
+      "best_val_score": 0.6769,
+      "val_metric": "expected_f1",
+      "test_metrics": {
+        "K=1": {
+          "f1": 59.23,
+          "em": 40.2
+        },
+        "K=3": {
+          "f1": 58.59,
+          "em": 41.18
+        },
+        "K=5": {
+          "f1": 60.27,
+          "em": 41.18
+        },
+        "K=10": {
+          "f1": 58.54,
+          "em": 39.22
+        },
+        "K=24": {
+          "f1": 60.02,
+          "em": 40.2
+        }
+      },
+      "fp16_max_prob_diff": 5.9e-05,
+      "train_seconds": 41.9
+    },
+    {
+      "path": "router_models/small_model/original/vimqa.pt",
+      "profile": "small_model",
+      "mode": "original",
+      "task": "vimqa",
+      "size_mb": 6.8,
+      "num_params": 3549335,
+      "n_train": 488,
+      "n_val": 70,
+      "n_test": 140,
+      "best_epoch": 5,
+      "total_epochs": 10,
+      "best_val_score": 0.7168,
+      "val_metric": "vote_f1",
+      "test_metrics": {
+        "K=1": {
+          "f1": 63.73,
+          "em": 52.86
+        },
+        "K=3": {
+          "f1": 63.69,
+          "em": 53.57
+        },
+        "K=5": {
+          "f1": 65.08,
+          "em": 54.29
+        },
+        "K=10": {
+          "f1": 65.4,
+          "em": 53.57
+        },
+        "K=24": {
+          "f1": 69.34,
+          "em": 57.86
+        }
+      },
+      "fp16_max_prob_diff": 6e-06,
+      "train_seconds": 25.7
+    },
+    {
+      "path": "router_models/small_model/improved/vimqa.pt",
+      "profile": "small_model",
+      "mode": "improved",
+      "task": "vimqa",
+      "size_mb": 7.95,
+      "num_params": 4147365,
+      "n_train": 488,
+      "n_val": 70,
+      "n_test": 140,
+      "best_epoch": 18,
+      "total_epochs": 20,
+      "best_val_score": 0.6382,
+      "val_metric": "expected_f1",
+      "test_metrics": {
+        "K=1": {
+          "f1": 66.48,
+          "em": 54.29
+        },
+        "K=3": {
+          "f1": 66.57,
+          "em": 54.29
+        },
+        "K=5": {
+          "f1": 63.72,
+          "em": 50.71
+        },
+        "K=10": {
+          "f1": 66.37,
+          "em": 54.29
+        },
+        "K=24": {
+          "f1": 67.49,
+          "em": 55.71
+        }
+      },
+      "fp16_max_prob_diff": 0.000106,
+      "train_seconds": 65.5
+    },
+    {
+      "path": "router_models/small_model/original/viquad.pt",
+      "profile": "small_model",
+      "mode": "original",
+      "task": "viquad",
+      "size_mb": 6.8,
+      "num_params": 3549335,
+      "n_train": 489,
+      "n_val": 71,
+      "n_test": 140,
+      "best_epoch": 6,
+      "total_epochs": 10,
+      "best_val_score": 0.7334,
+      "val_metric": "vote_f1",
+      "test_metrics": {
+        "K=1": {
+          "f1": 70.41,
+          "em": 32.86
+        },
+        "K=3": {
+          "f1": 70.95,
+          "em": 39.29
+        },
+        "K=5": {
+          "f1": 71.37,
+          "em": 38.57
+        },
+        "K=10": {
+          "f1": 71.21,
+          "em": 39.29
+        },
+        "K=24": {
+          "f1": 72.16,
+          "em": 40.0
+        }
+      },
+      "fp16_max_prob_diff": 5.3e-05,
+      "train_seconds": 26.5
+    },
+    {
+      "path": "router_models/small_model/improved/viquad.pt",
+      "profile": "small_model",
+      "mode": "improved",
+      "task": "viquad",
+      "size_mb": 7.95,
+      "num_params": 4147365,
+      "n_train": 489,
+      "n_val": 71,
+      "n_test": 140,
+      "best_epoch": 2,
+      "total_epochs": 20,
+      "best_val_score": 0.6853,
+      "val_metric": "expected_f1",
+      "test_metrics": {
+        "K=1": {
+          "f1": 69.36,
+          "em": 38.57
+        },
+        "K=3": {
+          "f1": 69.18,
+          "em": 38.57
+        },
+        "K=5": {
+          "f1": 70.26,
+          "em": 38.57
+        },
+        "K=10": {
+          "f1": 72.38,
+          "em": 39.29
+        },
+        "K=24": {
+          "f1": 69.84,
+          "em": 39.29
+        }
+      },
+      "fp16_max_prob_diff": 1.4e-05,
+      "train_seconds": 58.7
+    },
+    {
+      "path": "router_models/large_model/original/hotpotqa.pt",
+      "profile": "large_model",
+      "mode": "original",
+      "task": "hotpotqa",
+      "size_mb": 6.8,
+      "num_params": 3549335,
+      "n_train": 490,
+      "n_val": 70,
+      "n_test": 140,
+      "best_epoch": 1,
+      "total_epochs": 10,
+      "best_val_score": 0.8297,
+      "val_metric": "vote_f1",
+      "test_metrics": {
+        "K=1": {
+          "f1": 81.84,
+          "em": 70.71
+        },
+        "K=3": {
+          "f1": 81.48,
+          "em": 70.0
+        },
+        "K=5": {
+          "f1": 83.59,
+          "em": 72.14
+        },
+        "K=10": {
+          "f1": 81.83,
+          "em": 71.43
+        },
+        "K=24": {
+          "f1": 81.04,
+          "em": 70.71
+        }
+      },
+      "fp16_max_prob_diff": 5.1e-05,
+      "train_seconds": 28.6
+    },
+    {
+      "path": "router_models/large_model/improved/hotpotqa.pt",
+      "profile": "large_model",
+      "mode": "improved",
+      "task": "hotpotqa",
+      "size_mb": 7.95,
+      "num_params": 4147365,
+      "n_train": 490,
+      "n_val": 70,
+      "n_test": 140,
+      "best_epoch": 1,
+      "total_epochs": 20,
+      "best_val_score": 0.7702,
+      "val_metric": "expected_f1",
+      "test_metrics": {
+        "K=1": {
+          "f1": 81.79,
+          "em": 68.57
+        },
+        "K=3": {
+          "f1": 83.21,
+          "em": 71.43
+        },
+        "K=5": {
+          "f1": 82.52,
+          "em": 70.71
+        },
+        "K=10": {
+          "f1": 82.4,
+          "em": 71.43
+        },
+        "K=24": {
+          "f1": 80.56,
+          "em": 69.29
+        }
+      },
+      "fp16_max_prob_diff": 9e-06,
+      "train_seconds": 59.5
+    },
+    {
+      "path": "router_models/large_model/original/newsqa.pt",
+      "profile": "large_model",
+      "mode": "original",
+      "task": "newsqa",
+      "size_mb": 6.8,
+      "num_params": 3549335,
+      "n_train": 357,
+      "n_val": 51,
+      "n_test": 102,
+      "best_epoch": 6,
+      "total_epochs": 10,
+      "best_val_score": 0.7301,
+      "val_metric": "vote_f1",
+      "test_metrics": {
+        "K=1": {
+          "f1": 57.55,
+          "em": 36.27
+        },
+        "K=3": {
+          "f1": 60.2,
+          "em": 41.18
+        },
+        "K=5": {
+          "f1": 61.22,
+          "em": 42.16
+        },
+        "K=10": {
+          "f1": 61.72,
+          "em": 42.16
+        },
+        "K=24": {
+          "f1": 62.2,
+          "em": 44.12
+        }
+      },
+      "fp16_max_prob_diff": 3.8e-05,
+      "train_seconds": 18.9
+    },
+    {
+      "path": "router_models/large_model/improved/newsqa.pt",
+      "profile": "large_model",
+      "mode": "improved",
+      "task": "newsqa",
+      "size_mb": 7.95,
+      "num_params": 4147365,
+      "n_train": 357,
+      "n_val": 51,
+      "n_test": 102,
+      "best_epoch": 4,
+      "total_epochs": 20,
+      "best_val_score": 0.6699,
+      "val_metric": "expected_f1",
+      "test_metrics": {
+        "K=1": {
+          "f1": 63.05,
+          "em": 43.14
+        },
+        "K=3": {
+          "f1": 63.46,
+          "em": 43.14
+        },
+        "K=5": {
+          "f1": 63.51,
+          "em": 42.16
+        },
+        "K=10": {
+          "f1": 62.91,
+          "em": 43.14
+        },
+        "K=24": {
+          "f1": 62.62,
+          "em": 44.12
+        }
+      },
+      "fp16_max_prob_diff": 2.6e-05,
+      "train_seconds": 43.9
+    },
+    {
+      "path": "router_models/large_model/original/vimqa.pt",
+      "profile": "large_model",
+      "mode": "original",
+      "task": "vimqa",
+      "size_mb": 6.8,
+      "num_params": 3549335,
+      "n_train": 488,
+      "n_val": 70,
+      "n_test": 140,
+      "best_epoch": 3,
+      "total_epochs": 10,
+      "best_val_score": 0.8772,
+      "val_metric": "vote_f1",
+      "test_metrics": {
+        "K=1": {
+          "f1": 80.6,
+          "em": 67.86
+        },
+        "K=3": {
+          "f1": 81.07,
+          "em": 67.86
+        },
+        "K=5": {
+          "f1": 80.47,
+          "em": 67.14
+        },
+        "K=10": {
+          "f1": 81.38,
+          "em": 67.14
+        },
+        "K=24": {
+          "f1": 80.43,
+          "em": 65.71
+        }
+      },
+      "fp16_max_prob_diff": 1.3e-05,
+      "train_seconds": 30.5
+    },
+    {
+      "path": "router_models/large_model/improved/vimqa.pt",
+      "profile": "large_model",
+      "mode": "improved",
+      "task": "vimqa",
+      "size_mb": 7.95,
+      "num_params": 4147365,
+      "n_train": 488,
+      "n_val": 70,
+      "n_test": 140,
+      "best_epoch": 3,
+      "total_epochs": 20,
+      "best_val_score": 0.7619,
+      "val_metric": "expected_f1",
+      "test_metrics": {
+        "K=1": {
+          "f1": 78.72,
+          "em": 65.0
+        },
+        "K=3": {
+          "f1": 78.81,
+          "em": 64.29
+        },
+        "K=5": {
+          "f1": 79.49,
+          "em": 65.0
+        },
+        "K=10": {
+          "f1": 79.73,
+          "em": 65.0
+        },
+        "K=24": {
+          "f1": 76.24,
+          "em": 62.14
+        }
+      },
+      "fp16_max_prob_diff": 1.9e-05,
+      "train_seconds": 63.5
+    },
+    {
+      "path": "router_models/large_model/original/viquad.pt",
+      "profile": "large_model",
+      "mode": "original",
+      "task": "viquad",
+      "size_mb": 6.8,
+      "num_params": 3549335,
+      "n_train": 489,
+      "n_val": 71,
+      "n_test": 140,
+      "best_epoch": 3,
+      "total_epochs": 10,
+      "best_val_score": 0.7554,
+      "val_metric": "vote_f1",
+      "test_metrics": {
+        "K=1": {
+          "f1": 70.52,
+          "em": 39.29
+        },
+        "K=3": {
+          "f1": 71.05,
+          "em": 40.0
+        },
+        "K=5": {
+          "f1": 72.37,
+          "em": 39.29
+        },
+        "K=10": {
+          "f1": 71.9,
+          "em": 40.0
+        },
+        "K=24": {
+          "f1": 72.02,
+          "em": 39.29
+        }
+      },
+      "fp16_max_prob_diff": 2.3e-05,
+      "train_seconds": 26.6
+    },
+    {
+      "path": "router_models/large_model/improved/viquad.pt",
+      "profile": "large_model",
+      "mode": "improved",
+      "task": "viquad",
+      "size_mb": 7.95,
+      "num_params": 4147365,
+      "n_train": 489,
+      "n_val": 71,
+      "n_test": 140,
+      "best_epoch": 4,
+      "total_epochs": 20,
+      "best_val_score": 0.6925,
+      "val_metric": "expected_f1",
+      "test_metrics": {
+        "K=1": {
+          "f1": 70.07,
+          "em": 35.71
+        },
+        "K=3": {
+          "f1": 70.15,
+          "em": 33.57
+        },
+        "K=5": {
+          "f1": 71.74,
+          "em": 39.29
+        },
+        "K=10": {
+          "f1": 71.71,
+          "em": 39.29
+        },
+        "K=24": {
+          "f1": 74.13,
+          "em": 42.86
+        }
+      },
+      "fp16_max_prob_diff": 1.5e-05,
+      "train_seconds": 56.8
+    }
+  ]
+}

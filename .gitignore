@@ -29,6 +29,9 @@ llm_logs/
 kaggle_datasets/
 *.pt
 *.ckpt.pt
+# Saved trained RouterGNN checkpoints (small_model/large_model x original/improved)
+!/router_models/
+!/router_models/**/*.pt
 *.jsonl
 *.log
 *.logl
