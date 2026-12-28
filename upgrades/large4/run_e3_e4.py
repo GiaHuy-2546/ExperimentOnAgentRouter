@@ -40,7 +40,7 @@ from large4.common import (  # noqa: E402
 )
 from large4.scorers import build_candidate_dataset, cross_validate_scorer, eval_chosen_seeds  # noqa: E402
 from agentrouter_train.evidence import _base_title, multiword_names, pack, split_paragraphs  # noqa: E402
-from agentrouter_train.text_utils import canon_for_match, f1_score, normalize_space  # noqa: E402
+from agentrouter_train.text_utils import canon_for_match, exact_match, f1_score, normalize_space  # noqa: E402
 
 T0 = time.time()
 _SENT_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
