@@ -1,0 +1,1187 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LM01 — Pipeline 2 Trục &amp; Ma trận Bài Test</title>
+  <style>
+    :root {
+      --bg: #f6f8fc;
+      --card: #ffffff;
+      --soft: #f8fafc;
+      --ink: #0f172a;
+      --muted: #475569;
+      --subtle: #64748b;
+      --line: #e2e8f0;
+
+      /* 6 High-Contrast Test Colors */
+      --c-base: #475569; --c-base-bg: #f1f5f9; --c-base-bd: #cbd5e1;
+      --c-t1:   #059669; --c-t1-bg:   #ecfdf5; --c-t1-bd:   #6ee7b7;
+      --c-t2:   #2563eb; --c-t2-bg:   #eff6ff; --c-t2-bd:   #93c5fd;
+      --c-t3:   #7c3aed; --c-t3-bg:   #f5f3ff; --c-t3-bd:   #c4b5fd;
+      --c-t4:   #d97706; --c-t4-bg:   #fffbeb; --c-t4-bd:   #fcd34d;
+      --c-t5:   #e11d48; --c-t5-bg:   #fff1f2; --c-t5-bd:   #fda4af;
+
+      --radius: 16px;
+      --shadow: 0 2px 14px rgba(15, 23, 42, 0.05);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap { max-width: 1180px; margin: 0 auto; }
+
+    /* HEADER — SHORT & PUNCHY */
+    header {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 60%, #1e1b4b 100%);
+      color: #fff;
+      padding: 26px 24px 22px;
+    }
+    header h1 {
+      margin: 0 0 6px;
+      font-size: clamp(21px, 2.6vw, 27px);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    header p {
+      margin: 0;
+      color: #cbd5e1;
+      font-size: 14.5px;
+      max-width: 780px;
+    }
+
+    /* TOP 2 TABS */
+    .tabbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--line);
+      padding: 0 24px;
+    }
+    .tabbar-in {
+      max-width: 1180px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .tabs { display: flex; gap: 6px; }
+    .tab-btn {
+      position: relative;
+      border: none;
+      background: transparent;
+      padding: 15px 18px;
+      font-size: 14.5px;
+      font-weight: 750;
+      color: var(--subtle);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .tab-btn:hover { color: var(--ink); }
+    .tab-btn[aria-selected="true"] { color: var(--c-t2); }
+    .tab-btn[aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      left: 12px; right: 12px; bottom: 0;
+      height: 3px;
+      border-radius: 3px 3px 0 0;
+      background: var(--c-t2);
+    }
+    .tab-num {
+      width: 22px; height: 22px;
+      border-radius: 7px;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 12px; font-weight: 800;
+      background: #e2e8f0; color: #334155;
+    }
+    .tab-btn[aria-selected="true"] .tab-num { background: var(--c-t2); color: #fff; }
+    .tab-hint { font-size: 12.5px; color: var(--subtle); padding: 8px 0; }
+
+    /* MAIN */
+    main { padding: 24px 24px 64px; }
+    .panel { display: none; }
+    .panel.is-on { display: block; }
+
+    .box {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 24px;
+      margin-bottom: 22px;
+    }
+    .box-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .box-head h2 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: -0.015em;
+    }
+    .box-head p {
+      margin: 4px 0 0;
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    /* SEGMENTED SWITCH (TAB 1) */
+    .seg-bar {
+      display: inline-flex;
+      background: #f1f5f9;
+      padding: 4px;
+      border-radius: 10px;
+      gap: 4px;
+    }
+    .seg-btn {
+      border: none;
+      background: transparent;
+      padding: 7px 13px;
+      border-radius: 7px;
+      font-size: 12.8px;
+      font-weight: 700;
+      color: var(--muted);
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .seg-btn.is-on {
+      background: #fff;
+      color: var(--ink);
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.1);
+    }
+
+    /* ==================== TAB 1: CLEAN 4-STEP PIPELINE ==================== */
+    .pipe-svg-wrap {
+      background: #fbfcfe;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 14px 12px 10px;
+      margin-bottom: 16px;
+      overflow-x: auto;
+    }
+    .pipe-svg-wrap svg {
+      display: block;
+      width: 100%;
+      height: auto;
+      min-width: 780px;
+    }
+
+    /* 4 ALIGNED STEP COLUMNS RIGHT UNDER THE 4 PIPELINE BOXES */
+    .step-cols {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+    }
+    .step-col {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .s-block {
+      border-radius: 12px;
+      padding: 12px 13px;
+      border: 1.5px solid var(--line);
+      background: #fff;
+      transition: opacity 0.18s ease, transform 0.15s ease;
+    }
+    .s-block.is-dim { opacity: 0.22; }
+    .s-block.a1 {
+      border-color: var(--c-t1-bd);
+      background: var(--c-t1-bg);
+    }
+    .s-block.a1-blue {
+      border-color: var(--c-t2-bd);
+      background: var(--c-t2-bg);
+    }
+    .s-block.a2 {
+      border-color: var(--c-t3-bd);
+      background: var(--c-t3-bg);
+    }
+    .s-block.a2-amber {
+      border-color: var(--c-t4-bd);
+      background: var(--c-t4-bg);
+    }
+    .s-block.a1-rose {
+      border-color: var(--c-t5-bd);
+      background: var(--c-t5-bg);
+    }
+    .s-tag {
+      display: inline-block;
+      font-size: 10.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 2px 7px;
+      border-radius: 5px;
+      color: #fff;
+      margin-bottom: 6px;
+    }
+    .s-block h4 {
+      margin: 0 0 4px;
+      font-size: 13.8px;
+      font-weight: 800;
+      color: var(--ink);
+    }
+    .s-block p {
+      margin: 0;
+      font-size: 12.8px;
+      color: #334155;
+      line-height: 1.45;
+    }
+
+    /* 2-AXIS SUMMARY PILLS */
+    .two-axis-strip {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .axis-card {
+      border-radius: 12px;
+      padding: 14px 16px;
+      border: 1.5px solid var(--line);
+    }
+    .axis-card.truc1 { background: #f0fdf4; border-color: #86efac; }
+    .axis-card.truc2 { background: #f5f3ff; border-color: #c4b5fd; }
+    .axis-card h3 {
+      margin: 0 0 4px;
+      font-size: 15px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .axis-card p { margin: 0; font-size: 13.5px; color: #334155; }
+
+    /* ==================== TAB 1: CLEAN 5-STEP ROADMAP ==================== */
+    .roadmap {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 12px;
+      position: relative;
+    }
+    .rm-step {
+      border: 1.5px solid var(--line);
+      border-radius: 13px;
+      padding: 14px 14px 15px;
+      background: var(--soft);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .rm-step.is-main {
+      background: #f0fdf4;
+      border-color: #34d399;
+      box-shadow: 0 4px 14px rgba(5, 150, 105, 0.08);
+    }
+    .rm-step.is-gate {
+      background: #fff1f2;
+      border-color: #fb7185;
+    }
+    .rm-step.is-final {
+      background: #0f172a;
+      border-color: #0f172a;
+      color: #f8fafc;
+    }
+    .rm-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .rm-num {
+      font-size: 11px;
+      font-weight: 850;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--subtle);
+    }
+    .rm-step.is-main .rm-num { color: #047857; }
+    .rm-step.is-gate .rm-num { color: #be123c; }
+    .rm-step.is-final .rm-num { color: #fda4af; }
+
+    .rm-pill {
+      font-size: 10.5px;
+      font-weight: 800;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #e2e8f0;
+      color: #334155;
+    }
+    .rm-pill.cpu { background: #bbf7d0; color: #14532d; }
+    .rm-pill.gpu { background: #fde68a; color: #78350f; }
+    .rm-pill.gate { background: #fecdd3; color: #881337; }
+    .rm-pill.final { background: #e11d48; color: #fff; }
+
+    .rm-step h4 { margin: 0; font-size: 15px; font-weight: 800; }
+    .rm-step p { margin: 0; font-size: 12.8px; color: var(--muted); line-height: 1.45; }
+    .rm-step.is-final p { color: #cbd5e1; }
+
+    /* MINI PAPER ONE-LINE BAR */
+    .paper-bar {
+      margin-top: 16px;
+      padding: 13px 16px;
+      border-radius: 12px;
+      background: #f8fafc;
+      border: 1px dashed #94a3b8;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 13.2px;
+      color: #334155;
+    }
+    .paper-bar strong { color: var(--ink); }
+
+    /* ==================== TAB 2: SIMPLE COLOR-CODED MATRIX ==================== */
+    .color-legend {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      gap: 9px;
+      margin-bottom: 14px;
+    }
+    .cl-btn {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 11px;
+      border: 2px solid transparent;
+      background: #fff;
+      cursor: pointer;
+      text-align: left;
+      transition: all 0.14s ease;
+    }
+    .cl-btn:hover { transform: translateY(-1px); box-shadow: 0 3px 10px rgba(15, 23, 42, 0.07); }
+    .cl-btn.is-active { box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.22); }
+    .cl-dot {
+      width: 16px; height: 16px;
+      border-radius: 5px;
+      flex-shrink: 0;
+    }
+    .cl-info strong { display: block; font-size: 13px; color: var(--ink); line-height: 1.25; }
+    .cl-info span { display: block; font-size: 11.4px; color: var(--muted); margin-top: 1px; }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      border-radius: 11px;
+      background: var(--soft);
+      border: 1px solid var(--line);
+      margin-bottom: 16px;
+      font-size: 12.6px;
+    }
+    .tb-group { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+    .tb-btn {
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      color: var(--ink);
+      font-size: 12.3px;
+      font-weight: 700;
+      padding: 5px 11px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    .tb-btn:hover { background: #f1f5f9; }
+    .tb-btn.is-on { background: var(--ink); color: #fff; border-color: var(--ink); }
+
+    .st-key {
+      display: inline-flex; align-items: center; gap: 5px; color: var(--muted);
+    }
+    .st-chip {
+      display: inline-block; width: 20px; height: 13px; border-radius: 4px;
+    }
+    .st-chip.done { background: #dbeafe; border: 2px solid #2563eb; }
+    .st-chip.prelim { background: #eff6ff; border: 1.5px solid #2563eb; }
+    .st-chip.todo { background: #f8fafc; border: 1.5px dashed #2563eb; }
+
+    /* MATRIX TABLES */
+    .tbl-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      background: #f8fafc;
+      padding: 6px;
+    }
+    table.mx {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 5px;
+      min-width: 820px;
+      font-size: 13px;
+    }
+    table.mx th {
+      background: #0f172a;
+      color: #f8fafc;
+      padding: 10px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 750;
+      text-align: center;
+    }
+    table.mx th.left { text-align: left; padding-left: 12px; width: 32%; }
+    table.mx th.th-test { background: #9f1239; }
+    table.mx th sub, table.mx th small { display: block; font-size: 10.5px; font-weight: 500; opacity: 0.8; margin-top: 2px; }
+
+    table.mx tr.sec-row td {
+      background: #e2e8f0;
+      color: #0f172a;
+      font-weight: 800;
+      font-size: 12px;
+      padding: 7px 12px;
+      border-radius: 7px;
+      letter-spacing: 0.02em;
+    }
+
+    table.mx td.rhead {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-left: 5px solid var(--c-base);
+      border-radius: 9px;
+      padding: 9px 12px;
+      vertical-align: middle;
+    }
+    table.mx td.rhead[data-grp="base"] { border-left-color: var(--c-base); }
+    table.mx td.rhead[data-grp="t1"]   { border-left-color: var(--c-t1); }
+    table.mx td.rhead[data-grp="t2"]   { border-left-color: var(--c-t2); }
+    table.mx td.rhead[data-grp="t3"]   { border-left-color: var(--c-t3); }
+    table.mx td.rhead[data-grp="t4"]   { border-left-color: var(--c-t4); }
+
+    .rh-name { font-weight: 800; font-size: 13.3px; color: var(--ink); line-height: 1.3; }
+    .rh-note { font-size: 11.7px; color: var(--subtle); margin-top: 2px; }
+
+    /* COLOR CELLS */
+    td.mc {
+      border-radius: 9px;
+      padding: 9px 8px;
+      text-align: center;
+      vertical-align: middle;
+      transition: opacity 0.16s ease, box-shadow 0.14s ease;
+    }
+    td.mc.left-txt { text-align: left; padding: 9px 12px; }
+    td.mc.na {
+      background: #f1f5f9;
+      border: 1px solid #e2e8f0;
+      color: #cbd5e1;
+      font-weight: 700;
+    }
+
+    /* 6 Group Colors */
+    td.mc[data-grp="base"] { background: var(--c-base-bg); border-color: var(--c-base); color: #1e293b; }
+    td.mc[data-grp="t1"]   { background: var(--c-t1-bg);   border-color: var(--c-t1);   color: #065f46; }
+    td.mc[data-grp="t2"]   { background: var(--c-t2-bg);   border-color: var(--c-t2);   color: #1e40af; }
+    td.mc[data-grp="t3"]   { background: var(--c-t3-bg);   border-color: var(--c-t3);   color: #5b21b6; }
+    td.mc[data-grp="t4"]   { background: var(--c-t4-bg);   border-color: var(--c-t4);   color: #92400e; }
+    td.mc[data-grp="t5"]   { background: var(--c-t5-bg);   border-color: var(--c-t5);   color: #9f1239; }
+    td.mc[data-grp="cut"]  { background: #f8fafc; border: 1.5px dashed #cbd5e1; color: #94a3b8; }
+
+    /* Status: Done vs Prelim vs Todo */
+    td.mc[data-st="done"]   { border-width: 2px; border-style: solid; }
+    td.mc[data-st="prelim"] { border-width: 1.5px; border-style: solid; }
+    td.mc[data-st="todo"]   { border-width: 1.6px; border-style: dashed; }
+
+    .v-big { display: block; font-size: 14px; font-weight: 850; line-height: 1.25; }
+    .v-sm  { display: block; font-size: 11.2px; opacity: 0.85; margin-top: 2px; line-height: 1.25; }
+
+    /* Highlight filtering */
+    .is-filtering td.mc.dim { opacity: 0.16; filter: grayscale(0.5); }
+    .is-filtering td.mc.hit { box-shadow: 0 0 0 2.5px rgba(15, 23, 42, 0.25); }
+
+    /* COMPACT CUT STRIP */
+    .cut-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .cut-pill {
+      padding: 7px 12px;
+      border-radius: 9px;
+      background: #f8fafc;
+      border: 1px dashed #cbd5e1;
+      font-size: 12.6px;
+      color: #64748b;
+    }
+    .cut-pill s { color: #475569; font-weight: 700; }
+
+    footer {
+      text-align: center;
+      font-size: 12px;
+      color: var(--subtle);
+      padding: 8px 24px 36px;
+    }
+
+    @media (max-width: 960px) {
+      .step-cols, .roadmap, .two-axis-strip { grid-template-columns: 1fr; }
+    }
+    @media print {
+      .tabbar, .seg-bar, .toolbar { display: none !important; }
+      .panel { display: block !important; page-break-after: always; }
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="wrap">
+      <h1>LM01 — Pipeline 2 Trục &amp; Ma trận Bài Test (4 Model Lớn)</h1>
+      <p>Gọn thành đúng 2 việc tách bạch: <strong>Trục 1</strong> xây hệ thống ngon–nhanh–rẻ nhất; <strong>Trục 2</strong> kiểm chứng thật sự <strong>KG</strong> và <strong>Agent Routing</strong> có ích ở đâu.</p>
+    </div>
+  </header>
+
+  <!-- 2 MAIN TABS -->
+  <nav class="tabbar" role="tablist">
+    <div class="tabbar-in">
+      <div class="tabs">
+        <button class="tab-btn" type="button" role="tab" id="tBtn1" aria-selected="true">
+          <span class="tab-num">1</span> Pipeline &amp; Kế hoạch sắp tới
+        </button>
+        <button class="tab-btn" type="button" role="tab" id="tBtn2" aria-selected="false">
+          <span class="tab-num">2</span> Ma trận Bài test (Đã có &amp; Sắp chạy)
+        </button>
+      </div>
+      <div class="tab-hint">4 Model: Qwen2.5-7B &bull; Llama-3-8B &bull; Mixtral-8x7B &bull; gpt-oss-20b</div>
+    </div>
+  </nav>
+
+  <main class="wrap">
+
+    <!-- ================================================================ -->
+    <!-- TAB 1: PIPELINE & PLAN -->
+    <!-- ================================================================ -->
+    <section id="tab1" class="panel is-on">
+
+      <!-- BLOCK 1: CLEAN PIPELINE -->
+      <div class="box">
+        <div class="box-head">
+          <div>
+            <h2>1. Hệ thống chạy như thế nào? (Đọc từ trái sang phải)</h2>
+            <p>Chỉ có <strong>4 bước chính</strong>. Ngay bên dưới mỗi bước là phần <strong>Trục 1</strong> (tối ưu chắc chắn) và <strong>Trục 2</strong> (giả thuyết đang kiểm chứng).</p>
+          </div>
+          <div class="seg-bar" role="group" aria-label="Chọn góc nhìn trục">
+            <button class="seg-btn is-on" type="button" data-view="all">Xem cả 2 Trục</button>
+            <button class="seg-btn" type="button" data-view="a1">Chỉ Trục 1 (Tối ưu)</button>
+            <button class="seg-btn" type="button" data-view="a2">Chỉ Trục 2 (Kiểm chứng)</button>
+          </div>
+        </div>
+
+        <!-- 2-AXIS QUICK EXPLAINER -->
+        <div class="two-axis-strip">
+          <div class="axis-card truc1">
+            <h3><span style="color:#059669;">●</span> Trục 1 — Dọn rác &amp; Tối ưu hệ thống</h3>
+            <p>Bỏ các lượt gọi thừa của bài gốc, tỉa bớt model/prompt yếu, dừng sớm theo tốc độ thật, nâng cấp chốt đáp án &amp; thử cắm thêm <code>Qwen3.5-9B</code>.</p>
+          </div>
+          <div class="axis-card truc2">
+            <h3><span style="color:#7c3aed;">●</span> Trục 2 — Kiểm chứng KG, Routing &amp; Thích nghi (0 GPU)</h3>
+            <p>Thử sòng phẳng trên CPU để biết thật sự cái gì CÓ ích, cái gì KHÔNG: <strong>(H1) KG cầu nối</strong>, <strong>(H2) Routing trộn miền</strong>, <strong>(H3) Học thích nghi</strong>.</p>
+          </div>
+        </div>
+
+        <!-- ULTRA-CLEAN 4-STEP HORIZONTAL SVG (ZERO CROSSING ARROWS) -->
+        <div class="pipe-svg-wrap">
+          <svg viewBox="0 0 1080 185" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Sơ đồ 4 bước pipeline">
+            <defs>
+              <marker id="ar-dark" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+              </marker>
+              <marker id="ar-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+              </marker>
+              <marker id="ar-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+              </marker>
+            </defs>
+
+            <!-- Loop back cleanly ON TOP (y = 22), zero crossings! -->
+            <path d="M 835 60 L 835 22 L 420 22 L 420 58" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-dasharray="6 4" marker-end="url(#ar-blue)"/>
+            <rect x="545" y="10" width="166" height="24" rx="12" fill="#eff6ff" stroke="#93c5fd"/>
+            <text x="628" y="26" text-anchor="middle" font-size="12" font-weight="750" fill="#1e40af">Chưa chắc → Gọi thêm</text>
+
+            <!-- INPUT PILL -->
+            <rect x="10" y="76" width="96" height="62" rx="12" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
+            <text x="58" y="103" text-anchor="middle" font-size="13" font-weight="800" fill="#0f172a">Câu hỏi</text>
+            <text x="58" y="122" text-anchor="middle" font-size="11.5" fill="#475569">+ Bài đọc</text>
+
+            <line x1="106" y1="107" x2="132" y2="107" stroke="#334155" stroke-width="2.2" marker-end="url(#ar-dark)"/>
+
+            <!-- STEP 1 -->
+            <rect x="136" y="60" width="176" height="94" rx="14" fill="#ecfdf5" stroke="#059669" stroke-width="2.2"/>
+            <text x="224" y="84" text-anchor="middle" font-size="11.5" font-weight="850" fill="#059669">BƯỚC 1 &bull; 0 LLM</text>
+            <text x="224" y="109" text-anchor="middle" font-size="15" font-weight="800" fill="#0f172a">Đọc &amp; Dựng đồ thị</text>
+            <text x="224" y="132" text-anchor="middle" font-size="12" fill="#334155">Đoạn văn – Thực thể</text>
+
+            <line x1="312" y1="107" x2="338" y2="107" stroke="#334155" stroke-width="2.2" marker-end="url(#ar-dark)"/>
+
+            <!-- STEP 2 -->
+            <rect x="342" y="60" width="188" height="94" rx="14" fill="#eef2ff" stroke="#4f46e5" stroke-width="2.2"/>
+            <text x="436" y="84" text-anchor="middle" font-size="11.5" font-weight="850" fill="#4f46e5">BƯỚC 2 &bull; POOL GỌN</text>
+            <text x="436" y="109" text-anchor="middle" font-size="15" font-weight="800" fill="#0f172a">Chọn &amp; Gọi Model</text>
+            <text x="436" y="132" text-anchor="middle" font-size="12" fill="#334155">3 model &times; 1–2 prompt</text>
+
+            <line x1="530" y1="107" x2="556" y2="107" stroke="#334155" stroke-width="2.2" marker-end="url(#ar-dark)"/>
+
+            <!-- STEP 3 -->
+            <rect x="560" y="60" width="176" height="94" rx="14" fill="#eff6ff" stroke="#2563eb" stroke-width="2.2"/>
+            <text x="648" y="84" text-anchor="middle" font-size="11.5" font-weight="850" fill="#2563eb">BƯỚC 3 &bull; HỢP TÁC</text>
+            <text x="648" y="109" text-anchor="middle" font-size="15" font-weight="800" fill="#0f172a">Chốt Đáp án</text>
+            <text x="648" y="132" text-anchor="middle" font-size="12" fill="#334155">Xếp hạng / Bỏ phiếu</text>
+
+            <line x1="736" y1="107" x2="762" y2="107" stroke="#334155" stroke-width="2.2" marker-end="url(#ar-dark)"/>
+
+            <!-- STEP 4 -->
+            <rect x="766" y="60" width="160" height="94" rx="14" fill="#fff1f2" stroke="#e11d48" stroke-width="2.2"/>
+            <text x="846" y="84" text-anchor="middle" font-size="11.5" font-weight="850" fill="#e11d48">BƯỚC 4 &bull; TỐI ƯU</text>
+            <text x="846" y="109" text-anchor="middle" font-size="15" font-weight="800" fill="#0f172a">Dừng sớm?</text>
+            <text x="846" y="132" text-anchor="middle" font-size="12" fill="#334155">Đủ chắc thì dừng</text>
+
+            <line x1="926" y1="107" x2="954" y2="107" stroke="#059669" stroke-width="2.4" marker-end="url(#ar-green)"/>
+
+            <!-- OUTPUT PILL -->
+            <rect x="958" y="74" width="112" height="66" rx="12" fill="#059669"/>
+            <text x="1014" y="104" text-anchor="middle" font-size="14" font-weight="800" fill="#fff">Đáp án</text>
+            <text x="1014" y="124" text-anchor="middle" font-size="12" fill="#d1fae5">cuối cùng</text>
+          </svg>
+        </div>
+
+        <!-- 4 ALIGNED COLUMNS: WHAT HAPPENS AT EACH STEP -->
+        <div class="step-cols" id="stepCols">
+          <!-- COL 1 -->
+          <div class="step-col">
+            <div class="s-block a1" data-axis="a1">
+              <span class="s-tag" style="background:var(--c-t1);">Trục 1 &bull; Cắt thừa</span>
+              <h4>Bỏ 24 call LLM dựng KG</h4>
+              <p>Chứng minh thay đồ thị dựng bằng LLM bằng công thức 0-LLM mà không giảm điểm.</p>
+            </div>
+            <div class="s-block a2" data-axis="a2">
+              <span class="s-tag" style="background:var(--c-t3);">Trục 2 &bull; H1a</span>
+              <h4>Bóc tách công lao đồ thị</h4>
+              <p>Kiểm tra mức tăng +4 F1 khi chọn bài đọc là do <em>cạnh đồ thị</em> thật hay chỉ do <em>khớp tiêu đề</em>.</p>
+            </div>
+          </div>
+
+          <!-- COL 2 -->
+          <div class="step-col">
+            <div class="s-block a1" data-axis="a1">
+              <span class="s-tag" style="background:var(--c-t1);">Trục 1 &bull; Tỉa pool</span>
+              <h4>Bỏ Mixtral + Chọn Best-Prompt</h4>
+              <p>Giữ 3 model vLLM sạch, mỗi model 1–2 prompt mạnh nhất thay vì 24 agent rườm rà.</p>
+            </div>
+            <div class="s-block a2" data-axis="a2">
+              <span class="s-tag" style="background:var(--c-t3);">Trục 2 &bull; H2</span>
+              <h4>Agent Routing trộn miền</h4>
+              <p>Trộn <code>EN/VI</code> (cấm đếm số đoạn): đọc cấu trúc đồ thị để chọn <code>20B</code> hay <code>7B/8B</code> mở màn.</p>
+            </div>
+            <div class="s-block a2-amber" data-axis="a2">
+              <span class="s-tag" style="background:var(--c-t4);">Trục 2 &bull; H3</span>
+              <h4>Thích nghi khi biến động</h4>
+              <p>Cập nhật bảng điểm online theo mẫu cấu trúc câu hỏi (đối đầu trực tiếp với Bandit 0-KG).</p>
+            </div>
+          </div>
+
+          <!-- COL 3 -->
+          <div class="step-col">
+            <div class="s-block a1-blue" data-axis="a1">
+              <span class="s-tag" style="background:var(--c-t2);">Trục 1 &bull; Hợp tác</span>
+              <h4>Answer Scorer nâng cấp</h4>
+              <p>So sánh trực tiếp các đáp án (Listwise) để tận dụng bổ trợ: <code>20B</code> suy luận + <code>7B/8B</code> trích xuất.</p>
+            </div>
+            <div class="s-block a2" data-axis="a2">
+              <span class="s-tag" style="background:var(--c-t3);">Trục 2 &bull; H1b</span>
+              <h4>Cầu nối 2-hop ở ca mù mờ</h4>
+              <p>Thêm tín hiệu đường đi cầu nối vào Scorer, đo riêng trên nhóm câu 2 model trả lời khác nhau.</p>
+            </div>
+            <div class="s-block a1-rose" data-axis="a1">
+              <span class="s-tag" style="background:var(--c-t5);">Mở rộng &bull; 0 GPU</span>
+              <h4>Cắm thêm Qwen3.5-9B</h4>
+              <p>Thử ghép <code>Qwen3.5-9B</code> + <code>20B</code> để xem có thắng cả 2 model khi đứng lẻ không.</p>
+            </div>
+          </div>
+
+          <!-- COL 4 -->
+          <div class="step-col">
+            <div class="s-block a1-blue" data-axis="a1">
+              <span class="s-tag" style="background:var(--c-t2);">Trục 1 &bull; Độ trễ thật</span>
+              <h4>Mạnh trước vs Nhanh trước</h4>
+              <p>So gọi <code>20B → 7B</code> với <code>7B → 20B</code>, và dừng sớm có học vs đồng thuận 2 model.</p>
+            </div>
+            <div class="s-block a2-amber" data-axis="a2">
+              <span class="s-tag" style="background:var(--c-t4);">Trục 2 &bull; H3</span>
+              <h4>Kiểm toán nhỏ (ε-Audit)</h4>
+              <p>Thỉnh thoảng gọi thêm model 2 (10–15%) dù định dừng sớm, để phát hiện model #1 hỏng âm thầm.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- BLOCK 2: 5-STEP UPCOMING PLAN -->
+      <div class="box">
+        <div class="box-head">
+          <div>
+            <h2>2. Kế hoạch 5 bước sắp tới</h2>
+            <p>Chạy rộng hết trên <strong>CPU Kaggle</strong> trước để có kết quả tốt nhất và trung thực nhất; chỉ dùng GPU đúng 2 chỗ (Bước 1 &amp; Bước 4).</p>
+          </div>
+        </div>
+
+        <div class="roadmap">
+          <div class="rm-step">
+            <div class="rm-top"><span class="rm-num">Bước 0</span><span class="rm-pill">Local nhẹ</span></div>
+            <h4>Vá nền sạch sẽ</h4>
+            <p>Dùng 1 bộ đọc chung, sửa NewsQA sang bản đầy đủ, vá bộ tự chấm thưởng cho nhánh thích nghi, tách riêng lát cắt câu không phải đúng/sai của ViMQA.</p>
+          </div>
+
+          <div class="rm-step">
+            <div class="rm-top"><span class="rm-num">Bước 1</span><span class="rm-pill gpu">GPU ngắn</span></div>
+            <h4>Đo tốc độ thật</h4>
+            <p>Chạy mẫu nhỏ tuần tự từng model trên cùng 1 GPU để lấy tốc độ (giây/câu) và VRAM thật làm thước đo cho bước dừng sớm.</p>
+          </div>
+
+          <div class="rm-step is-main">
+            <div class="rm-top"><span class="rm-num">Bước 2 · Trọng tâm</span><span class="rm-pill cpu">100% CPU</span></div>
+            <h4>Chạy đủ 2 Trục trên Val</h4>
+            <p>Chạy trọn vẹn <strong>Trục 1</strong> (tỉa pool, dừng sớm, Scorer, +9B) và <strong>Trục 2</strong> (H1, H2, H3) từ cache sẵn có — chưa cắt sớm nội dung CPU.</p>
+          </div>
+
+          <div class="rm-step is-gate">
+            <div class="rm-top"><span class="rm-num">Bước 3</span><span class="rm-pill gate">Cổng Khóa</span></div>
+            <h4>Chốt 1 cấu hình</h4>
+            <p>Khóa cứng hệ thống thắng trên <code>validation</code> (cấm sửa tham số nữa) và chọn thông điệp bài báo khớp đúng kết quả thật của Trục 2.</p>
+          </div>
+
+          <div class="rm-step is-final">
+            <div class="rm-top"><span class="rm-num">Bước 4</span><span class="rm-pill final">GPU gọn</span></div>
+            <h4>Chấm Test 1 lần</h4>
+            <p>Chỉ sinh 3 model vLLM &times; 2–3 prompt chốt (0 call KG-LLM, bỏ Mixtral, bật sẵn logprobs miễn phí) rồi chấm đúng 1 lần trên 6,699 câu.</p>
+          </div>
+        </div>
+
+        <div class="paper-bar">
+          <div><strong>Mạch Mini Paper sau khi chạy xong:</strong> Mở bài (nghịch lý bài gốc) &rarr; Giải phẫu lỗi bài gốc &rarr; Hệ thống gọn 4 bước &rarr; Bảng Trục 1 (+Qwen3.5-9B) &amp; Kiểm chứng Trục 2 &rarr; Phân tích lỗi.</div>
+          <div style="color:#059669;font-weight:750;">Thắng hay thua ở Trục 2 đều có góc viết chắc!</div>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- TAB 2: SIMPLE COLOR-CODED MATRIX -->
+    <!-- ================================================================ -->
+    <section id="tab2" class="panel">
+
+      <div class="box">
+        <div class="box-head">
+          <div>
+            <h2>Ma trận Bài test: Đã có &amp; Sắp chạy</h2>
+            <p><strong>Màu ô = thuộc bài test nào</strong> (bấm vào 1 trong 6 màu bên dưới để làm nổi bật riêng bài test đó). <strong>Viền liền = Đã có số</strong>; <strong>Viền nét đứt = Sắp chạy</strong>.</p>
+          </div>
+        </div>
+
+        <!-- 6 CLEAR COLORS LEGEND -->
+        <div class="color-legend" id="colorLegend">
+          <button class="cl-btn" type="button" data-grp="base" style="background:var(--c-base-bg);border-color:var(--c-base-bd);">
+            <span class="cl-dot" style="background:var(--c-base);"></span>
+            <span class="cl-info"><strong>Mốc nền có sẵn</strong><span>Bài gốc, 1 model, 9B, Oracle</span></span>
+          </button>
+          <button class="cl-btn" type="button" data-grp="t1" style="background:var(--c-t1-bg);border-color:var(--c-t1-bd);">
+            <span class="cl-dot" style="background:var(--c-t1);"></span>
+            <span class="cl-info"><strong>Test 1 &bull; Dọn nền</strong><span>0-LLM, bỏ Mixtral, đo GPU</span></span>
+          </button>
+          <button class="cl-btn" type="button" data-grp="t2" style="background:var(--c-t2-bg);border-color:var(--c-t2-bd);">
+            <span class="cl-dot" style="background:var(--c-t2);"></span>
+            <span class="cl-info"><strong>Test 2 &bull; Tối ưu</strong><span>Dừng sớm, Scorer, +9B</span></span>
+          </button>
+          <button class="cl-btn" type="button" data-grp="t3" style="background:var(--c-t3-bg);border-color:var(--c-t3-bd);">
+            <span class="cl-dot" style="background:var(--c-t3);"></span>
+            <span class="cl-info"><strong>Test 3 &bull; KG &amp; Routing</strong><span>H1 cầu nối &amp; H2 trộn miền</span></span>
+          </button>
+          <button class="cl-btn" type="button" data-grp="t4" style="background:var(--c-t4-bg);border-color:var(--c-t4-bd);">
+            <span class="cl-dot" style="background:var(--c-t4);"></span>
+            <span class="cl-info"><strong>Test 4 &bull; Thích nghi</strong><span>H3 biến động (Continual)</span></span>
+          </button>
+          <button class="cl-btn" type="button" data-grp="t5" style="background:var(--c-t5-bg);border-color:var(--c-t5-bd);">
+            <span class="cl-dot" style="background:var(--c-t5);"></span>
+            <span class="cl-info"><strong>Test 5 &bull; Tập Test</strong><span>Chấm xác nhận 1 lần (Pha 4)</span></span>
+          </button>
+        </div>
+
+        <!-- STATUS FILTER TOOLBAR -->
+        <div class="toolbar">
+          <div class="tb-group">
+            <strong style="color:#475569;margin-right:2px;">Lọc nhanh:</strong>
+            <button class="tb-btn st-btn is-on" type="button" data-st="all">Tất cả</button>
+            <button class="tb-btn st-btn" type="button" data-st="done">✓ Đã có chính thức</button>
+            <button class="tb-btn st-btn" type="button" data-st="prelim">~ Đã có sơ bộ</button>
+            <button class="tb-btn st-btn" type="button" data-st="todo">○ Sắp chạy</button>
+            <button class="tb-btn" type="button" id="clearFilter">Xóa chọn màu</button>
+          </div>
+          <div class="tb-group">
+            <span class="st-key"><span class="st-chip done"></span>Viền liền đậm: Đã có (F1%)</span>
+            <span class="st-key"><span class="st-chip prelim"></span>Dấu ~: Số sơ bộ</span>
+            <span class="st-key"><span class="st-chip todo"></span>Nét đứt: Sắp chạy</span>
+          </div>
+        </div>
+
+        <!-- MATRIX A: 4 STANDARD DATASETS + TEST -->
+        <h3 style="margin:4px 0 10px;font-size:15.5px;font-weight:800;">Bảng A — Các bài test trên 4 bộ dữ liệu chuẩn &amp; Tập Test chốt</h3>
+        <div class="tbl-wrap" style="margin-bottom:22px;">
+          <table class="mx filter-table">
+            <thead>
+              <tr>
+                <th class="left">Bài test / Phương pháp</th>
+                <th>HotpotQA<small>EN · Chính · 700</small></th>
+                <th>ViMQA<small>VI · Chính · 698</small></th>
+                <th>NewsQA<small>EN · Phụ · 510</small></th>
+                <th>ViQuAD<small>VI · Phụ · 700</small></th>
+                <th class="th-test">Tập Test chốt<small>6,699 câu · Chấm 1 lần</small></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="sec-row"><td colspan="6">Mốc nền đã có trên Validation (Xám)</td></tr>
+
+              <tr>
+                <td class="rhead" data-grp="base">
+                  <div class="rh-name">1 model mạnh nhất (1 call)</div>
+                  <div class="rh-note">Số OOF (trong ngoặc là in-sample mạnh nhất)</div>
+                </td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 80.34</span><span class="v-sm">20B CoT</span></td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 79.87</span><span class="v-sm">(81.14 ReAct)</span></td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 64.72</span><span class="v-sm">Qwen SC</span></td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 69.88</span><span class="v-sm">(71.22 Sum)</span></td>
+                <td class="mc" data-grp="t5" data-st="todo"><span class="v-big">Chấm 1 lần</span><span class="v-sm">Từ pool gọn</span></td>
+              </tr>
+
+              <tr>
+                <td class="rhead" data-grp="base">
+                  <div class="rh-name">Majority Vote (24 calls)</div>
+                  <div class="rh-note">Bỏ phiếu đa số đơn giản</div>
+                </td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 76.53</span></td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 71.32</span></td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 63.87</span></td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 73.36</span></td>
+                <td class="mc" data-grp="t5" data-st="todo"><span class="v-big">Chấm 1 lần</span><span class="v-sm">Trên pool gọn</span></td>
+              </tr>
+
+              <tr>
+                <td class="rhead" data-grp="base">
+                  <div class="rh-name">AgentRouter Gốc (48 calls)</div>
+                  <div class="rh-note">24 đáp án + 24 call LLM dựng KG</div>
+                </td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 80.35</span><span class="v-sm">K=5: 80.49</span></td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 79.29</span><span class="v-sm">K=10: 80.67</span></td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 63.83</span><span class="v-sm">K=10: 63.95</span></td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 71.80</span></td>
+                <td class="mc" data-grp="cut" data-st="cut"><span class="v-big">Cắt full</span><span class="v-sm">Thay bằng 0-LLM</span></td>
+              </tr>
+
+              <tr>
+                <td class="rhead" data-grp="base">
+                  <div class="rh-name">AgentRouter Improved cũ (24 calls)</div>
+                  <div class="rh-note">Đổi gộp 9 biến cùng lúc → tụt điểm trên H/V</div>
+                </td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 77.26</span><span class="v-sm">Tụt -3.1</span></td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 76.90</span><span class="v-sm">Tụt -2.4</span></td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 63.77</span></td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 72.50</span></td>
+                <td class="mc" data-grp="cut" data-st="cut"><span class="v-big">Bỏ</span><span class="v-sm">Thay bằng Test 1</span></td>
+              </tr>
+
+              <tr>
+                <td class="rhead" data-grp="base">
+                  <div class="rh-name">Qwen3.5-9B đứng lẻ (1 call)</div>
+                  <div class="rh-note">Model thế hệ mới (đã có sẵn cache Val &amp; Test)</div>
+                </td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 78.23</span><span class="v-sm">Thua 20B</span></td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 84.42</span></td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 67.17</span></td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 79.21</span></td>
+                <td class="mc" data-grp="t5" data-st="todo"><span class="v-big">Chấm 1 lần</span><span class="v-sm">Đã có cache (0 GPU)</span></td>
+              </tr>
+
+              <tr>
+                <td class="rhead" data-grp="base">
+                  <div class="rh-name">Oracle — Trần lý thuyết (24 calls)</div>
+                  <div class="rh-note">Chọn đúng câu tốt nhất trong pool</div>
+                </td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 88.24</span></td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 93.50</span></td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 81.25</span></td>
+                <td class="mc" data-grp="base" data-st="done"><span class="v-big">✓ 89.33</span></td>
+                <td class="mc" data-grp="t5" data-st="todo"><span class="v-big">Trần pool</span><span class="v-sm">Từ pool gọn</span></td>
+              </tr>
+
+              <tr class="sec-row"><td colspan="6">Trục 1 — Dọn sạch nền &amp; Tối ưu hệ thống (Xanh lá &amp; Xanh dương)</td></tr>
+
+              <tr>
+                <td class="rhead" data-grp="t1">
+                  <div class="rh-name">Tách sạch Zero-LLM KG (bỏ 24 call KG)</div>
+                  <div class="rh-note"><code>formula_fixed</code> vs <code>original_fixed</code> (K=24, 3 seeds × 5 folds, T4)</div>
+                </td>
+                <td class="mc" data-grp="t1" data-st="done"><span class="v-big">✓ 80.12</span><span class="v-sm">vs 80.36 · Δ -0.24 (CI∋0)</span></td>
+                <td class="mc" data-grp="t1" data-st="done"><span class="v-big">✓ 80.41</span><span class="v-sm">vs 79.63 · N-Y/N -0.13</span></td>
+                <td class="mc" data-grp="t1" data-st="done"><span class="v-big">✓ 63.96</span><span class="v-sm">vs 63.43 · Δ +0.53 (CI∋0)</span></td>
+                <td class="mc" data-grp="t1" data-st="done"><span class="v-big">✓ 72.09</span><span class="v-sm">vs 71.35 · Δ +0.74 (CI∋0)</span></td>
+                <td class="mc" data-grp="t5" data-st="todo"><span class="v-big">Đối chứng</span><span class="v-sm">0-LLM pool gọn</span></td>
+              </tr>
+
+              <tr>
+                <td class="rhead" data-grp="t1">
+                  <div class="rh-name">Bỏ Mixtral &amp; Chọn Best-Prompt (3 model)</div>
+                  <div class="rh-note">Giữ 3 model vLLM &times; 2 prompt (Nested CV, `3x2_global` / `3x6`)</div>
+                </td>
+                <td class="mc" data-grp="t1" data-st="done"><span class="v-big">✓ 81.16</span><span class="v-sm">3x6: 81.22 · ΔMix +0.16</span></td>
+                <td class="mc" data-grp="t1" data-st="done"><span class="v-big">✓ 84.79</span><span class="v-sm">N-Y/N 75.70 · ΔMix -0.23</span></td>
+                <td class="mc" data-grp="t1" data-st="done"><span class="v-big">✓ 66.26</span><span class="v-sm">3x6: 68.03 · ΔMix +0.39</span></td>
+                <td class="mc" data-grp="t1" data-st="done"><span class="v-big">✓ 75.65</span><span class="v-sm">3x6: 76.26 · MSE +0.16</span></td>
+                <td class="mc" data-grp="t5" data-st="todo"><span class="v-big">Sinh GPU gọn</span><span class="v-sm">~40k–60k calls</span></td>
+              </tr>
+
+              <tr>
+                <td class="rhead" data-grp="t1">
+                  <div class="rh-name">Đo tốc độ &amp; VRAM thật (Bước 1)</div>
+                  <div class="rh-note">L4 24GB tuần tự 50q/bộ · max VRAM <strong>20.19 GB</strong> · sum <strong>59.95 GB</strong></div>
+                </td>
+                <td class="mc" data-grp="t1" data-st="done"><span class="v-big">✓ 0.32–1.57s</span><span class="v-sm">7B/8B/20B (batch ~0.24–0.30s)</span></td>
+                <td class="mc" data-grp="t1" data-st="done"><span class="v-big">✓ 0.46–2.79s</span><span class="v-sm">7B/8B/20B (batch ~0.24–0.32s)</span></td>
+                <td class="mc" data-grp="t1" data-st="done"><span class="v-big">✓ 0.32–1.57s</span><span class="v-sm">EN · 20B chậm 5× 7B</span></td>
+                <td class="mc" data-grp="t1" data-st="done"><span class="v-big">✓ 0.46–2.79s</span><span class="v-sm">VI · 20B chậm 6× 7B</span></td>
+                <td class="mc na">—</td>
+              </tr>
+
+              <tr>
+                <td class="rhead" data-grp="t2">
+                  <div class="rh-name">Answer Scorer sơ bộ 28/12 (24c / 4 raw)</div>
+                  <div class="rh-note">Chạy thử ban đầu — sẽ chuẩn hóa lại trên Best-Prompt</div>
+                </td>
+                <td class="mc" data-grp="t2" data-st="prelim"><span class="v-big">~ 80.9 / 79.3</span><span class="v-sm">24c / 4 raw</span></td>
+                <td class="mc" data-grp="t2" data-st="prelim"><span class="v-big">~ 83.1 / 82.5</span><span class="v-sm">24c / 4 raw</span></td>
+                <td class="mc" data-grp="t2" data-st="prelim"><span class="v-big">~ 67.0 / 65.6</span><span class="v-sm">24c / 4 raw</span></td>
+                <td class="mc" data-grp="t2" data-st="prelim"><span class="v-big">~ 76.6 / 75.2</span><span class="v-sm">Hợp tác +4–5 F1</span></td>
+                <td class="mc na">—</td>
+              </tr>
+
+              <tr>
+                <td class="rhead" data-grp="t2">
+                  <div class="rh-name">Answer Scorer nâng cấp vs MBR (0-train)</div>
+                  <div class="rh-note">Listwise (LambdaRank+Softmax) vs MSE vs MBR (`4x6` / `3x6`)</div>
+                </td>
+                <td class="mc" data-grp="t2" data-st="done"><span class="v-big">✓ 81.22</span><span class="v-sm">MSE 81.28 · MBR 76.96</span></td>
+                <td class="mc" data-grp="t2" data-st="done"><span class="v-big">✓ 84.18</span><span class="v-sm">N-Y/N 75.62 · MBR 72.56</span></td>
+                <td class="mc" data-grp="t2" data-st="done"><span class="v-big">✓ 68.03</span><span class="v-sm">MSE 66.46 · MBR 63.56</span></td>
+                <td class="mc" data-grp="t2" data-st="done"><span class="v-big">✓ 77.16</span><span class="v-sm">MSE 76.64 · MBR 73.66</span></td>
+                <td class="mc" data-grp="t5" data-st="todo"><span class="v-big">Chốt chính</span><span class="v-sm">Scorer + 1 dòng MBR</span></td>
+              </tr>
+
+              <tr>
+                <td class="rhead" data-grp="t2">
+                  <div class="rh-name">Dừng sớm: Mạnh trước vs Nhanh trước</div>
+                  <div class="rh-note">Learned Stopping `p=0.005` trên `3raw` kèm độ trễ thật L4 (`s/câu`)</div>
+                </td>
+                <td class="mc" data-grp="t2" data-st="done"><span class="v-big">✓ 79.00</span><span class="v-sm">SF 1.10c · 1.63s/q (FF 77.8 · 1.99s)</span></td>
+                <td class="mc" data-grp="t2" data-st="done"><span class="v-big">✓ 81.98</span><span class="v-sm">FF 2.18c · 2.38s/q (SF 81.6 · 3.00s)</span></td>
+                <td class="mc" data-grp="t2" data-st="done"><span class="v-big">✓ 64.97</span><span class="v-sm">FF 1.63c · 0.99s/q (SF 65.2 · 1.87s)</span></td>
+                <td class="mc" data-grp="t2" data-st="done"><span class="v-big">✓ 74.56</span><span class="v-sm">FF 2.07c · 1.87s/q (SF 75.0 · 3.53s)</span></td>
+                <td class="mc" data-grp="t5" data-st="todo"><span class="v-big">Hệ chốt cuối</span><span class="v-sm">F1 + giây/câu</span></td>
+              </tr>
+
+              <tr>
+                <td class="rhead" data-grp="t2">
+                  <div class="rh-name">Cắm thêm Qwen3.5-9B (Plug-and-Play)</div>
+                  <div class="rh-note">Listwise `9B+3x1` / `9B+20B+7B` vs model lẻ mạnh nhất (0 GPU)</div>
+                </td>
+                <td class="mc" data-grp="t2" data-st="done"><span class="v-big">✓ 81.29</span><span class="v-sm">+2.85 [+1.1;+4.6] vs 20B</span></td>
+                <td class="mc" data-grp="t2" data-st="done"><span class="v-big">✓ 86.91</span><span class="v-sm">N-Y/N 80.26 · +2.49 vs 9B</span></td>
+                <td class="mc" data-grp="t2" data-st="done"><span class="v-big">✓ 68.74</span><span class="v-sm">+2.97 [+1.1;+5.1] vs 9B</span></td>
+                <td class="mc" data-grp="t2" data-st="done"><span class="v-big">✓ 79.45</span><span class="v-sm">+0.24 [-0.6;+1.1] vs 9B</span></td>
+                <td class="mc" data-grp="t5" data-st="todo"><span class="v-big">Chấm 1 lần</span><span class="v-sm">0 GPU thêm</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- MATRIX B: AXIS 2 SPECIALIZED HYPOTHESIS TESTS (ZERO WASTED DASHES!) -->
+        <h3 style="margin:6px 0 10px;font-size:15.5px;font-weight:800;">Bảng B — 3 Bài kiểm chứng đặc thù của Trục 2 (Tím &amp; Cam · 100% CPU trên Val)</h3>
+        <div class="tbl-wrap" style="margin-bottom:18px;">
+          <table class="mx filter-table">
+            <thead>
+              <tr>
+                <th class="left" style="width:27%;">Bài kiểm chứng</th>
+                <th style="width:20%;">Chạy trên dữ liệu nào?</th>
+                <th style="width:27%;">Đối đầu sòng phẳng</th>
+                <th style="width:14%;">Trạng thái (Val)</th>
+                <th class="th-test" style="width:12%;">Lên Tập Test?</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="rhead" data-grp="t3">
+                  <div class="rh-name">H1a &bull; Cô lập Đồ thị chọn bài đọc</div>
+                  <div class="rh-note">Kiểm tra công lao thật của cạnh đồ thị (gold-span kept %)</div>
+                </td>
+                <td class="mc left-txt" data-grp="t3" data-st="done">HotpotQA &amp; ViMQA (700/698 multi-para; NewsQA/ViQuAD=0)</td>
+                <td class="mc left-txt" data-grp="t3" data-st="done"><code>H@4k</code>: tfidf 86.1 · +inq 86.6 · <strong>ppr_no_inq 91.1 · full 91.3</strong><br><code>V@4k</code>: tfidf 93.3 · +inq 93.7 · <strong>ppr_no_inq 95.3 · full 96.3</strong></td>
+                <td class="mc" data-grp="t3" data-st="done"><span class="v-big">✓ ĐẠT H1a</span><span class="v-sm">Cạnh +4.7 / +2.6</span></td>
+                <td class="mc na">Không cần</td>
+              </tr>
+
+              <tr>
+                <td class="rhead" data-grp="t3">
+                  <div class="rh-name">H1b &bull; Cầu nối 2-hop trong Scorer</div>
+                  <div class="rh-note">Đồ thị có giúp khi thông tin mù mờ?</div>
+                </td>
+                <td class="mc left-txt" data-grp="t3" data-st="done">Toàn tập &amp; lát bất đồng <code>20B ≠ 7B</code> (H:182, V:258, N:182, Q:358)</td>
+                <td class="mc left-txt" data-grp="t3" data-st="done">All Δ: H +0.29 · V -0.02 · N <strong>-0.74</strong> · Q +0.25<br>Bất đồng Δ: H +1.01 · V N-Y/N +1.21 (CI ∋ 0)</td>
+                <td class="mc" data-grp="t3" data-st="done"><span class="v-big">✕ TRƯỢT</span><span class="v-sm">CI ∋ 0, hại N</span></td>
+                <td class="mc na">Bỏ khỏi Test 5</td>
+              </tr>
+
+              <tr>
+                <td class="rhead" data-grp="t3">
+                  <div class="rh-name">H2a &bull; Agent Routing đầu vào</div>
+                  <div class="rh-note">Chọn 20B hay 7B/8B trước khi gọi LLM (bỏ n_paras)</div>
+                </td>
+                <td class="mc left-txt" data-grp="t3" data-st="done"><code>Mixed-EN</code> (1,210) &amp; <code>Mixed-VI</code> (1,398)<br>AUC: fmt=1.00 · topo=0.88</td>
+                <td class="mc left-txt" data-grp="t3" data-st="done"><code>EN</code>: static 72.04 · text 72.06 · topo 71.20 · combo 72.04<br><code>VI</code>: static 73.13 · fmt 74.77 · <strong>text 75.68</strong> · combo 75.46</td>
+                <td class="mc" data-grp="t3" data-st="done"><span class="v-big">~ ĐẠT VI</span><span class="v-sm">Text &gt; Topo (-1.97)</span></td>
+                <td class="mc" data-grp="t5" data-st="todo"><span class="v-big">Tùy chọn VI</span><span class="v-sm">Text+Graph Test 5</span></td>
+              </tr>
+
+              <tr>
+                <td class="rhead" data-grp="t3">
+                  <div class="rh-name">H2b &bull; Chọn đồng đội bước 2</div>
+                  <div class="rh-note">Quyết định gọi tiếp model nào sau 20B</div>
+                </td>
+                <td class="mc left-txt" data-grp="t3" data-st="done">4 bộ lẻ &amp; <code>Mixed-EN/VI</code> (5-fold Nested CV)</td>
+                <td class="mc left-txt" data-grp="t3" data-st="done"><code>Mixed-VI</code>: 73.59 @1.03c (<strong>+1.84</strong> vs Qwen cố định)<br><code>Mixed-EN</code>: 72.23 (-0.93 vs Qwen 73.16)</td>
+                <td class="mc" data-grp="t3" data-st="done"><span class="v-big">~ HÒA</span><span class="v-sm">Chỉ thắng VI</span></td>
+                <td class="mc na">Không ưu tiên</td>
+              </tr>
+
+              <tr>
+                <td class="rhead" data-grp="t4">
+                  <div class="rh-name">H3 &bull; Học thích nghi (Continual)</div>
+                  <div class="rh-note">Sau khi vá bộ tự chấm thưởng + kiểm toán nhỏ (5 seeds, Label-Free)</div>
+                </td>
+                <td class="mc left-txt" data-grp="t4" data-st="done"><code>C1_VI</code> 73.39 (+1.04 vs 0-KG) &bull; <code>C2</code> 75.68 (+0.79 vs 0-KG, +5.03 vs Static) &bull; <code>C3b</code> 73.18 (+0.80 vs 0-KG, +31.35 vs Static)</td>
+                <td class="mc left-txt" data-grp="t4" data-st="done"><code>C1_EN</code> ε=0.15: 70.80 (+1.16 vs 0-KG, ngang Static) &bull; <code>C3a (FB)</code>: 74.19 @1.005c vs Static 75.04 @1.50c &bull; <code>ViMQA N-Y/N</code>: C2 74.27, C1_VI 69.86</td>
+                <td class="mc" data-grp="t4" data-st="done"><span class="v-big">✓ ĐẠT H3</span><span class="v-sm">ε=0.10–0.15 thắng 0-KG</span></td>
+                <td class="mc" data-grp="t5" data-st="todo"><span class="v-big">Đề xuất Test</span><span class="v-sm">Chấm ở Test 5</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- COMPACT CUT STRIP -->
+        <div style="font-size:13px;font-weight:800;color:#475569;">Các bài test ĐÃ CẮT BỎ để không phí GPU / nhiễu thí nghiệm:</div>
+        <div class="cut-pills">
+          <div class="cut-pill"><s>24 call KG-LLM trên Test</s> (~161k calls thừa)</div>
+          <div class="cut-pill"><s>Mixtral-8x7B trên Test</s> (~80k calls, lỗi cụt văn bản)</div>
+          <div class="cut-pill"><s>Trao đổi 2 vòng &amp; Tự sửa KG</s> (đã thua sâu)</div>
+          <div class="cut-pill"><s>KGSensor thực thể phẳng</s> (thua 3 lần liên tiếp)</div>
+          <div class="cut-pill"><s>Static không fallback (0%) &amp; đo nạp song song 4 model</s></div>
+        </div>
+      </div>
+
+    </section>
+
+  </main>
+
+  <footer>LM01 &bull; Bản trực quan gọn 2 Tab (mở offline trực tiếp trên trình duyệt).</footer>
+
+  <script>
+    (function () {
+      /* 1. MAIN TABS */
+      const btns = [document.getElementById("tBtn1"), document.getElementById("tBtn2")];
+      const panels = [document.getElementById("tab1"), document.getElementById("tab2")];
+      btns.forEach((b, i) => {
+        b.addEventListener("click", () => {
+          btns.forEach((x, j) => x.setAttribute("aria-selected", String(i === j)));
+          panels.forEach((p, j) => p.classList.toggle("is-on", i === j));
+        });
+      });
+
+      /* 2. TAB 1 AXIS HIGHLIGHT SWITCH */
+      const segBtns = Array.from(document.querySelectorAll(".seg-btn"));
+      const stepBlocks = Array.from(document.querySelectorAll("#stepCols .s-block"));
+      segBtns.forEach((b) => {
+        b.addEventListener("click", () => {
+          const v = b.dataset.view;
+          segBtns.forEach((x) => x.classList.toggle("is-on", x === b));
+          stepBlocks.forEach((el) => {
+            el.classList.toggle("is-dim", v !== "all" && el.dataset.axis !== v);
+          });
+        });
+      });
+
+      /* 3. TAB 2 COLOR & STATUS HIGHLIGHTING */
+      const tables = Array.from(document.querySelectorAll(".filter-table"));
+      const allCells = Array.from(document.querySelectorAll(".filter-table td.mc"));
+      const clBtns = Array.from(document.querySelectorAll("#colorLegend .cl-btn"));
+      const stBtns = Array.from(document.querySelectorAll(".st-btn"));
+
+      let activeGrp = null;
+      let activeSt = "all";
+
+      function applyFilter() {
+        const filtering = activeGrp !== null || activeSt !== "all";
+        tables.forEach((t) => t.classList.toggle("is-filtering", filtering));
+        clBtns.forEach((b) => b.classList.toggle("is-active", b.dataset.grp === activeGrp));
+        stBtns.forEach((b) => b.classList.toggle("is-on", b.dataset.st === activeSt));
+
+        allCells.forEach((td) => {
+          if (!filtering) {
+            td.classList.remove("dim", "hit");
+            return;
+          }
+          const g = td.dataset.grp || "";
+          const s = td.dataset.st || "";
+          const okG = activeGrp === null || g === activeGrp;
+          const okS = activeSt === "all" || s === activeSt;
+          const match = okG && okS && !td.classList.contains("na");
+          td.classList.toggle("hit", match);
+          td.classList.toggle("dim", !match);
+        });
+      }
+
+      clBtns.forEach((b) => {
+        b.addEventListener("click", () => {
+          activeGrp = activeGrp === b.dataset.grp ? null : b.dataset.grp;
+          applyFilter();
+        });
+      });
+      stBtns.forEach((b) => {
+        b.addEventListener("click", () => {
+          activeSt = b.dataset.st;
+          applyFilter();
+        });
+      });
+      document.getElementById("clearFilter").addEventListener("click", () => {
+        activeGrp = null;
+        activeSt = "all";
+        applyFilter();
+      });
+    })();
+  </script>
+</body>
+</html>

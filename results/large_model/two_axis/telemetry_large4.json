@@ -1,0 +1,740 @@
+{
+  "n_per_task": 50,
+  "prompts": [
+    "raw",
+    "cot",
+    "react_reflect",
+    "summary"
+  ],
+  "tasks": [
+    "hotpotqa",
+    "newsqa",
+    "vimqa",
+    "viquad"
+  ],
+  "max_vram_gb": 20.19,
+  "sum_vram_gb": 59.95,
+  "note": "max_vram_gb = sequential batch peak on 1 GPU; sum_vram_gb = estimated VRAM if co-located concurrently.",
+  "models": {
+    "qwen2p5_7b": {
+      "model": "qwen2p5_7b",
+      "hf": "Qwen/Qwen2.5-7B-Instruct",
+      "gpu": "NVIDIA L4",
+      "total_vram_gb": 22.03,
+      "load_sec": 282.2,
+      "vram_loaded_gb": 0.0,
+      "peak_vram_alloc_gb": 0.0,
+      "peak_vram_gb": 20.19,
+      "mean_latency_sec": 0.3891,
+      "mean_latency_batch_sec": 0.2408,
+      "by_lang": {
+        "en": {
+          "latency_sec": 0.3193,
+          "latency_batch_sec": 0.2403,
+          "prompt_tokens": 1283.5,
+          "completion_tokens": 4.8
+        },
+        "vi": {
+          "latency_sec": 0.459,
+          "latency_batch_sec": 0.2414,
+          "prompt_tokens": 1035.0,
+          "completion_tokens": 7.5
+        }
+      },
+      "by_prompt": {
+        "cot": {
+          "latency_sec": 0.3897,
+          "latency_batch_sec": 0.2416,
+          "prompt_tokens": 1115.6,
+          "completion_tokens": 6.0
+        },
+        "raw": {
+          "latency_sec": 0.3905,
+          "latency_batch_sec": 0.2336,
+          "prompt_tokens": 1096.1,
+          "completion_tokens": 6.2
+        },
+        "react_reflect": {
+          "latency_sec": 0.3879,
+          "latency_batch_sec": 0.242,
+          "prompt_tokens": 1209.1,
+          "completion_tokens": 6.1
+        },
+        "summary": {
+          "latency_sec": 0.3884,
+          "latency_batch_sec": 0.2462,
+          "prompt_tokens": 1216.1,
+          "completion_tokens": 6.4
+        }
+      },
+      "by_lang_prompt": {
+        "en:cot": 0.3208,
+        "en:raw": 0.3198,
+        "en:react_reflect": 0.318,
+        "en:summary": 0.3185,
+        "vi:cot": 0.4586,
+        "vi:raw": 0.4612,
+        "vi:react_reflect": 0.4577,
+        "vi:summary": 0.4584
+      },
+      "details": [
+        {
+          "task": "hotpotqa",
+          "lang": "en",
+          "prompt": "raw",
+          "n": 50,
+          "elapsed_sec": 13.39,
+          "latency_batch_sec": 0.2678,
+          "latency_single_sec": 0.2923,
+          "prompt_tokens": 1262.6,
+          "completion_tokens": 4.1
+        },
+        {
+          "task": "hotpotqa",
+          "lang": "en",
+          "prompt": "cot",
+          "n": 50,
+          "elapsed_sec": 13.852,
+          "latency_batch_sec": 0.277,
+          "latency_single_sec": 0.2928,
+          "prompt_tokens": 1272.6,
+          "completion_tokens": 4.0
+        },
+        {
+          "task": "hotpotqa",
+          "lang": "en",
+          "prompt": "react_reflect",
+          "n": 50,
+          "elapsed_sec": 13.827,
+          "latency_batch_sec": 0.2765,
+          "latency_single_sec": 0.2923,
+          "prompt_tokens": 1439.6,
+          "completion_tokens": 4.0
+        },
+        {
+          "task": "hotpotqa",
+          "lang": "en",
+          "prompt": "summary",
+          "n": 50,
+          "elapsed_sec": 14.306,
+          "latency_batch_sec": 0.2861,
+          "latency_single_sec": 0.2936,
+          "prompt_tokens": 1476.6,
+          "completion_tokens": 4.1
+        },
+        {
+          "task": "newsqa",
+          "lang": "en",
+          "prompt": "raw",
+          "n": 50,
+          "elapsed_sec": 10.165,
+          "latency_batch_sec": 0.2033,
+          "latency_single_sec": 0.3473,
+          "prompt_tokens": 1103.9,
+          "completion_tokens": 5.5
+        },
+        {
+          "task": "newsqa",
+          "lang": "en",
+          "prompt": "cot",
+          "n": 50,
+          "elapsed_sec": 10.069,
+          "latency_batch_sec": 0.2014,
+          "latency_single_sec": 0.3488,
+          "prompt_tokens": 1113.9,
+          "completion_tokens": 5.4
+        },
+        {
+          "task": "newsqa",
+          "lang": "en",
+          "prompt": "react_reflect",
+          "n": 50,
+          "elapsed_sec": 9.816,
+          "latency_batch_sec": 0.1963,
+          "latency_single_sec": 0.3436,
+          "prompt_tokens": 1280.9,
+          "completion_tokens": 5.4
+        },
+        {
+          "task": "newsqa",
+          "lang": "en",
+          "prompt": "summary",
+          "n": 50,
+          "elapsed_sec": 10.696,
+          "latency_batch_sec": 0.2139,
+          "latency_single_sec": 0.3433,
+          "prompt_tokens": 1317.9,
+          "completion_tokens": 6.3
+        },
+        {
+          "task": "vimqa",
+          "lang": "vi",
+          "prompt": "raw",
+          "n": 50,
+          "elapsed_sec": 16.508,
+          "latency_batch_sec": 0.3302,
+          "latency_single_sec": 0.3507,
+          "prompt_tokens": 1429.1,
+          "completion_tokens": 4.7
+        },
+        {
+          "task": "vimqa",
+          "lang": "vi",
+          "prompt": "cot",
+          "n": 50,
+          "elapsed_sec": 17.376,
+          "latency_batch_sec": 0.3475,
+          "latency_single_sec": 0.3426,
+          "prompt_tokens": 1458.1,
+          "completion_tokens": 4.9
+        },
+        {
+          "task": "vimqa",
+          "lang": "vi",
+          "prompt": "react_reflect",
+          "n": 50,
+          "elapsed_sec": 17.683,
+          "latency_batch_sec": 0.3537,
+          "latency_single_sec": 0.3474,
+          "prompt_tokens": 1478.1,
+          "completion_tokens": 5.0
+        },
+        {
+          "task": "vimqa",
+          "lang": "vi",
+          "prompt": "summary",
+          "n": 50,
+          "elapsed_sec": 17.278,
+          "latency_batch_sec": 0.3456,
+          "latency_single_sec": 0.3426,
+          "prompt_tokens": 1455.1,
+          "completion_tokens": 5.0
+        },
+        {
+          "task": "viquad",
+          "lang": "vi",
+          "prompt": "raw",
+          "n": 50,
+          "elapsed_sec": 6.649,
+          "latency_batch_sec": 0.133,
+          "latency_single_sec": 0.5717,
+          "prompt_tokens": 588.9,
+          "completion_tokens": 10.4
+        },
+        {
+          "task": "viquad",
+          "lang": "vi",
+          "prompt": "cot",
+          "n": 50,
+          "elapsed_sec": 7.022,
+          "latency_batch_sec": 0.1404,
+          "latency_single_sec": 0.5745,
+          "prompt_tokens": 617.9,
+          "completion_tokens": 9.7
+        },
+        {
+          "task": "viquad",
+          "lang": "vi",
+          "prompt": "react_reflect",
+          "n": 50,
+          "elapsed_sec": 7.087,
+          "latency_batch_sec": 0.1417,
+          "latency_single_sec": 0.5681,
+          "prompt_tokens": 637.9,
+          "completion_tokens": 10.1
+        },
+        {
+          "task": "viquad",
+          "lang": "vi",
+          "prompt": "summary",
+          "n": 50,
+          "elapsed_sec": 6.956,
+          "latency_batch_sec": 0.1391,
+          "latency_single_sec": 0.5742,
+          "prompt_tokens": 614.9,
+          "completion_tokens": 10.2
+        }
+      ]
+    },
+    "llama3_8b": {
+      "model": "llama3_8b",
+      "hf": "unsloth/llama-3-8b-Instruct",
+      "gpu": "NVIDIA L4",
+      "total_vram_gb": 22.03,
+      "load_sec": 169.9,
+      "vram_loaded_gb": 0.0,
+      "peak_vram_alloc_gb": 0.0,
+      "peak_vram_gb": 19.99,
+      "mean_latency_sec": 0.5298,
+      "mean_latency_batch_sec": 0.2457,
+      "by_lang": {
+        "en": {
+          "latency_sec": 0.5035,
+          "latency_batch_sec": 0.2473,
+          "prompt_tokens": 1260.0,
+          "completion_tokens": 4.4
+        },
+        "vi": {
+          "latency_sec": 0.5562,
+          "latency_batch_sec": 0.244,
+          "prompt_tokens": 984.2,
+          "completion_tokens": 7.5
+        }
+      },
+      "by_prompt": {
+        "cot": {
+          "latency_sec": 0.5123,
+          "latency_batch_sec": 0.2442,
+          "prompt_tokens": 1077.6,
+          "completion_tokens": 5.8
+        },
+        "raw": {
+          "latency_sec": 0.5111,
+          "latency_batch_sec": 0.2434,
+          "prompt_tokens": 1060.1,
+          "completion_tokens": 6.0
+        },
+        "react_reflect": {
+          "latency_sec": 0.5519,
+          "latency_batch_sec": 0.245,
+          "prompt_tokens": 1171.6,
+          "completion_tokens": 6.0
+        },
+        "summary": {
+          "latency_sec": 0.5441,
+          "latency_batch_sec": 0.25,
+          "prompt_tokens": 1179.1,
+          "completion_tokens": 5.9
+        }
+      },
+      "by_lang_prompt": {
+        "en:cot": 0.4725,
+        "en:raw": 0.471,
+        "en:react_reflect": 0.5348,
+        "en:summary": 0.5357,
+        "vi:cot": 0.552,
+        "vi:raw": 0.5513,
+        "vi:react_reflect": 0.569,
+        "vi:summary": 0.5524
+      },
+      "details": [
+        {
+          "task": "hotpotqa",
+          "lang": "en",
+          "prompt": "raw",
+          "n": 50,
+          "elapsed_sec": 13.872,
+          "latency_batch_sec": 0.2774,
+          "latency_single_sec": 0.5551,
+          "prompt_tokens": 1224.2,
+          "completion_tokens": 3.7
+        },
+        {
+          "task": "hotpotqa",
+          "lang": "en",
+          "prompt": "cot",
+          "n": 50,
+          "elapsed_sec": 13.975,
+          "latency_batch_sec": 0.2795,
+          "latency_single_sec": 0.5488,
+          "prompt_tokens": 1234.2,
+          "completion_tokens": 3.6
+        },
+        {
+          "task": "hotpotqa",
+          "lang": "en",
+          "prompt": "react_reflect",
+          "n": 50,
+          "elapsed_sec": 13.4,
+          "latency_batch_sec": 0.268,
+          "latency_single_sec": 0.5549,
+          "prompt_tokens": 1401.2,
+          "completion_tokens": 3.7
+        },
+        {
+          "task": "hotpotqa",
+          "lang": "en",
+          "prompt": "summary",
+          "n": 50,
+          "elapsed_sec": 14.143,
+          "latency_batch_sec": 0.2829,
+          "latency_single_sec": 0.5537,
+          "prompt_tokens": 1438.2,
+          "completion_tokens": 3.7
+        },
+        {
+          "task": "newsqa",
+          "lang": "en",
+          "prompt": "raw",
+          "n": 50,
+          "elapsed_sec": 10.455,
+          "latency_batch_sec": 0.2091,
+          "latency_single_sec": 0.3869,
+          "prompt_tokens": 1095.3,
+          "completion_tokens": 5.0
+        },
+        {
+          "task": "newsqa",
+          "lang": "en",
+          "prompt": "cot",
+          "n": 50,
+          "elapsed_sec": 10.572,
+          "latency_batch_sec": 0.2114,
+          "latency_single_sec": 0.3962,
+          "prompt_tokens": 1105.3,
+          "completion_tokens": 4.7
+        },
+        {
+          "task": "newsqa",
+          "lang": "en",
+          "prompt": "react_reflect",
+          "n": 50,
+          "elapsed_sec": 10.837,
+          "latency_batch_sec": 0.2167,
+          "latency_single_sec": 0.5147,
+          "prompt_tokens": 1272.3,
+          "completion_tokens": 5.2
+        },
+        {
+          "task": "newsqa",
+          "lang": "en",
+          "prompt": "summary",
+          "n": 50,
+          "elapsed_sec": 11.653,
+          "latency_batch_sec": 0.2331,
+          "latency_single_sec": 0.5178,
+          "prompt_tokens": 1309.3,
+          "completion_tokens": 5.4
+        },
+        {
+          "task": "vimqa",
+          "lang": "vi",
+          "prompt": "raw",
+          "n": 50,
+          "elapsed_sec": 17.469,
+          "latency_batch_sec": 0.3494,
+          "latency_single_sec": 0.5586,
+          "prompt_tokens": 1354.8,
+          "completion_tokens": 4.5
+        },
+        {
+          "task": "vimqa",
+          "lang": "vi",
+          "prompt": "cot",
+          "n": 50,
+          "elapsed_sec": 17.055,
+          "latency_batch_sec": 0.3411,
+          "latency_single_sec": 0.5589,
+          "prompt_tokens": 1379.8,
+          "completion_tokens": 4.0
+        },
+        {
+          "task": "vimqa",
+          "lang": "vi",
+          "prompt": "react_reflect",
+          "n": 50,
+          "elapsed_sec": 17.223,
+          "latency_batch_sec": 0.3445,
+          "latency_single_sec": 0.5989,
+          "prompt_tokens": 1400.8,
+          "completion_tokens": 4.1
+        },
+        {
+          "task": "vimqa",
+          "lang": "vi",
+          "prompt": "summary",
+          "n": 50,
+          "elapsed_sec": 16.991,
+          "latency_batch_sec": 0.3398,
+          "latency_single_sec": 0.5596,
+          "prompt_tokens": 1378.8,
+          "completion_tokens": 4.2
+        },
+        {
+          "task": "viquad",
+          "lang": "vi",
+          "prompt": "raw",
+          "n": 50,
+          "elapsed_sec": 6.895,
+          "latency_batch_sec": 0.1379,
+          "latency_single_sec": 0.5439,
+          "prompt_tokens": 566.1,
+          "completion_tokens": 10.7
+        },
+        {
+          "task": "viquad",
+          "lang": "vi",
+          "prompt": "cot",
+          "n": 50,
+          "elapsed_sec": 7.24,
+          "latency_batch_sec": 0.1448,
+          "latency_single_sec": 0.5452,
+          "prompt_tokens": 591.1,
+          "completion_tokens": 11.1
+        },
+        {
+          "task": "viquad",
+          "lang": "vi",
+          "prompt": "react_reflect",
+          "n": 50,
+          "elapsed_sec": 7.533,
+          "latency_batch_sec": 0.1507,
+          "latency_single_sec": 0.539,
+          "prompt_tokens": 612.1,
+          "completion_tokens": 10.8
+        },
+        {
+          "task": "viquad",
+          "lang": "vi",
+          "prompt": "summary",
+          "n": 50,
+          "elapsed_sec": 7.206,
+          "latency_batch_sec": 0.1441,
+          "latency_single_sec": 0.5451,
+          "prompt_tokens": 590.1,
+          "completion_tokens": 10.3
+        }
+      ]
+    },
+    "gpt_oss_20b": {
+      "model": "gpt_oss_20b",
+      "hf": "openai/gpt-oss-20b",
+      "gpu": "NVIDIA L4",
+      "total_vram_gb": 22.03,
+      "load_sec": 105.7,
+      "vram_loaded_gb": 0.0,
+      "peak_vram_alloc_gb": 0.0,
+      "peak_vram_gb": 19.77,
+      "mean_latency_sec": 2.1788,
+      "mean_latency_batch_sec": 0.311,
+      "by_lang": {
+        "en": {
+          "latency_sec": 1.5712,
+          "latency_batch_sec": 0.3029,
+          "prompt_tokens": 1301.7,
+          "completion_tokens": 48.3
+        },
+        "vi": {
+          "latency_sec": 2.7864,
+          "latency_batch_sec": 0.3191,
+          "prompt_tokens": 1097.0,
+          "completion_tokens": 61.4
+        }
+      },
+      "by_prompt": {
+        "cot": {
+          "latency_sec": 1.945,
+          "latency_batch_sec": 0.301,
+          "prompt_tokens": 1155.8,
+          "completion_tokens": 54.6
+        },
+        "raw": {
+          "latency_sec": 2.1803,
+          "latency_batch_sec": 0.3091,
+          "prompt_tokens": 1136.8,
+          "completion_tokens": 51.1
+        },
+        "react_reflect": {
+          "latency_sec": 2.3466,
+          "latency_batch_sec": 0.3125,
+          "prompt_tokens": 1248.8,
+          "completion_tokens": 58.0
+        },
+        "summary": {
+          "latency_sec": 2.2432,
+          "latency_batch_sec": 0.3212,
+          "prompt_tokens": 1256.2,
+          "completion_tokens": 55.9
+        }
+      },
+      "by_lang_prompt": {
+        "en:cot": 1.415,
+        "en:raw": 1.4365,
+        "en:react_reflect": 1.6004,
+        "en:summary": 1.8327,
+        "vi:cot": 2.4749,
+        "vi:raw": 2.9241,
+        "vi:react_reflect": 3.0928,
+        "vi:summary": 2.6537
+      },
+      "details": [
+        {
+          "task": "hotpotqa",
+          "lang": "en",
+          "prompt": "raw",
+          "n": 50,
+          "elapsed_sec": 16.651,
+          "latency_batch_sec": 0.333,
+          "latency_single_sec": 1.7363,
+          "prompt_tokens": 1264.0,
+          "completion_tokens": 43.1
+        },
+        {
+          "task": "hotpotqa",
+          "lang": "en",
+          "prompt": "cot",
+          "n": 50,
+          "elapsed_sec": 18.568,
+          "latency_batch_sec": 0.3714,
+          "latency_single_sec": 1.5974,
+          "prompt_tokens": 1274.0,
+          "completion_tokens": 48.0
+        },
+        {
+          "task": "hotpotqa",
+          "lang": "en",
+          "prompt": "react_reflect",
+          "n": 50,
+          "elapsed_sec": 18.622,
+          "latency_batch_sec": 0.3724,
+          "latency_single_sec": 1.711,
+          "prompt_tokens": 1442.0,
+          "completion_tokens": 54.7
+        },
+        {
+          "task": "hotpotqa",
+          "lang": "en",
+          "prompt": "summary",
+          "n": 50,
+          "elapsed_sec": 18.024,
+          "latency_batch_sec": 0.3605,
+          "latency_single_sec": 2.0491,
+          "prompt_tokens": 1479.0,
+          "completion_tokens": 53.5
+        },
+        {
+          "task": "newsqa",
+          "lang": "en",
+          "prompt": "raw",
+          "n": 50,
+          "elapsed_sec": 11.156,
+          "latency_batch_sec": 0.2231,
+          "latency_single_sec": 1.1368,
+          "prompt_tokens": 1137.9,
+          "completion_tokens": 41.4
+        },
+        {
+          "task": "newsqa",
+          "lang": "en",
+          "prompt": "cot",
+          "n": 50,
+          "elapsed_sec": 11.954,
+          "latency_batch_sec": 0.2391,
+          "latency_single_sec": 1.2326,
+          "prompt_tokens": 1147.9,
+          "completion_tokens": 41.9
+        },
+        {
+          "task": "newsqa",
+          "lang": "en",
+          "prompt": "react_reflect",
+          "n": 50,
+          "elapsed_sec": 13.719,
+          "latency_batch_sec": 0.2744,
+          "latency_single_sec": 1.4899,
+          "prompt_tokens": 1315.9,
+          "completion_tokens": 56.0
+        },
+        {
+          "task": "newsqa",
+          "lang": "en",
+          "prompt": "summary",
+          "n": 50,
+          "elapsed_sec": 12.445,
+          "latency_batch_sec": 0.2489,
+          "latency_single_sec": 1.6162,
+          "prompt_tokens": 1352.9,
+          "completion_tokens": 47.8
+        },
+        {
+          "task": "vimqa",
+          "lang": "vi",
+          "prompt": "raw",
+          "n": 50,
+          "elapsed_sec": 20.804,
+          "latency_batch_sec": 0.4161,
+          "latency_single_sec": 3.0919,
+          "prompt_tokens": 1486.6,
+          "completion_tokens": 61.4
+        },
+        {
+          "task": "vimqa",
+          "lang": "vi",
+          "prompt": "cot",
+          "n": 50,
+          "elapsed_sec": 17.563,
+          "latency_batch_sec": 0.3513,
+          "latency_single_sec": 2.8767,
+          "prompt_tokens": 1514.6,
+          "completion_tokens": 66.1
+        },
+        {
+          "task": "vimqa",
+          "lang": "vi",
+          "prompt": "react_reflect",
+          "n": 50,
+          "elapsed_sec": 20.517,
+          "latency_batch_sec": 0.4103,
+          "latency_single_sec": 3.4691,
+          "prompt_tokens": 1532.6,
+          "completion_tokens": 64.3
+        },
+        {
+          "task": "vimqa",
+          "lang": "vi",
+          "prompt": "summary",
+          "n": 50,
+          "elapsed_sec": 20.797,
+          "latency_batch_sec": 0.4159,
+          "latency_single_sec": 2.7895,
+          "prompt_tokens": 1510.6,
+          "completion_tokens": 59.5
+        },
+        {
+          "task": "viquad",
+          "lang": "vi",
+          "prompt": "raw",
+          "n": 50,
+          "elapsed_sec": 13.204,
+          "latency_batch_sec": 0.2641,
+          "latency_single_sec": 2.7563,
+          "prompt_tokens": 658.5,
+          "completion_tokens": 58.4
+        },
+        {
+          "task": "viquad",
+          "lang": "vi",
+          "prompt": "cot",
+          "n": 50,
+          "elapsed_sec": 12.105,
+          "latency_batch_sec": 0.2421,
+          "latency_single_sec": 2.0732,
+          "prompt_tokens": 686.5,
+          "completion_tokens": 62.3
+        },
+        {
+          "task": "viquad",
+          "lang": "vi",
+          "prompt": "react_reflect",
+          "n": 50,
+          "elapsed_sec": 9.648,
+          "latency_batch_sec": 0.193,
+          "latency_single_sec": 2.7165,
+          "prompt_tokens": 704.5,
+          "completion_tokens": 56.9
+        },
+        {
+          "task": "viquad",
+          "lang": "vi",
+          "prompt": "summary",
+          "n": 50,
+          "elapsed_sec": 12.983,
+          "latency_batch_sec": 0.2597,
+          "latency_single_sec": 2.518,
+          "prompt_tokens": 682.5,
+          "completion_tokens": 62.6
+        }
+      ]
+    }
+  }
+}
