@@ -1,0 +1,769 @@
+{
+  "meta": {
+    "limit": 0,
+    "seeds": 5
+  },
+  "scenarios": {
+    "C1_VI_DomainFlip_ViMQA_to_ViQuAD": {
+      "oracle__eps_0": {
+        "static_fallback": {
+          "f1_mean": 72.49,
+          "f1_std": 0.0,
+          "calls_mean": 1.0,
+          "vimqa_non_yesno_f1_mean": 68.98
+        },
+        "global_beta_0kg": {
+          "f1_mean": 72.77,
+          "f1_std": 1.68,
+          "calls_mean": 1.0,
+          "vimqa_non_yesno_f1_mean": 69.2
+        },
+        "kg_graph_only": {
+          "f1_mean": 73.73,
+          "f1_std": 0.4,
+          "calls_mean": 1.0,
+          "vimqa_non_yesno_f1_mean": 68.89
+        },
+        "question_cue_only": {
+          "f1_mean": 73.51,
+          "f1_std": 0.6,
+          "calls_mean": 1.0,
+          "vimqa_non_yesno_f1_mean": 69.14
+        },
+        "kg_abstract_full": {
+          "f1_mean": 73.99,
+          "f1_std": 0.42,
+          "calls_mean": 1.0,
+          "vimqa_non_yesno_f1_mean": 69.05
+        },
+        "comparisons_95ci": {
+          "full_minus_global": [
+            1.22,
+            0.66,
+            1.8
+          ],
+          "graph_only_minus_global": [
+            0.97,
+            0.43,
+            1.52
+          ],
+          "cue_only_minus_global": [
+            0.74,
+            0.18,
+            1.3
+          ],
+          "full_minus_cue_only": [
+            0.48,
+            0.05,
+            0.9
+          ],
+          "graph_only_minus_cue_only": [
+            0.22,
+            -0.22,
+            0.67
+          ],
+          "full_minus_graph_only": [
+            0.26,
+            -0.07,
+            0.58
+          ]
+        }
+      },
+      "label_free__eps_0.1": {
+        "static_fallback": {
+          "f1_mean": 72.49,
+          "f1_std": 0.0,
+          "calls_mean": 1.205,
+          "vimqa_non_yesno_f1_mean": 68.98
+        },
+        "global_beta_0kg": {
+          "f1_mean": 72.35,
+          "f1_std": 1.11,
+          "calls_mean": 1.205,
+          "vimqa_non_yesno_f1_mean": 70.1
+        },
+        "kg_graph_only": {
+          "f1_mean": 73.27,
+          "f1_std": 0.55,
+          "calls_mean": 1.205,
+          "vimqa_non_yesno_f1_mean": 69.72
+        },
+        "question_cue_only": {
+          "f1_mean": 73.8,
+          "f1_std": 0.65,
+          "calls_mean": 1.205,
+          "vimqa_non_yesno_f1_mean": 69.82
+        },
+        "kg_abstract_full": {
+          "f1_mean": 73.39,
+          "f1_std": 0.69,
+          "calls_mean": 1.205,
+          "vimqa_non_yesno_f1_mean": 69.86
+        },
+        "comparisons_95ci": {
+          "full_minus_global": [
+            1.04,
+            0.53,
+            1.55
+          ],
+          "graph_only_minus_global": [
+            0.92,
+            0.35,
+            1.48
+          ],
+          "cue_only_minus_global": [
+            1.45,
+            0.85,
+            2.07
+          ],
+          "full_minus_cue_only": [
+            -0.42,
+            -0.94,
+            0.11
+          ],
+          "graph_only_minus_cue_only": [
+            -0.54,
+            -1.06,
+            -0.03
+          ],
+          "full_minus_graph_only": [
+            0.12,
+            -0.24,
+            0.48
+          ]
+        }
+      },
+      "label_free__eps_0.15": {
+        "static_fallback": {
+          "f1_mean": 72.49,
+          "f1_std": 0.0,
+          "calls_mean": 1.291,
+          "vimqa_non_yesno_f1_mean": 68.98
+        },
+        "global_beta_0kg": {
+          "f1_mean": 72.45,
+          "f1_std": 0.86,
+          "calls_mean": 1.291,
+          "vimqa_non_yesno_f1_mean": 70.24
+        },
+        "kg_graph_only": {
+          "f1_mean": 72.81,
+          "f1_std": 0.71,
+          "calls_mean": 1.291,
+          "vimqa_non_yesno_f1_mean": 69.88
+        },
+        "question_cue_only": {
+          "f1_mean": 73.84,
+          "f1_std": 0.15,
+          "calls_mean": 1.291,
+          "vimqa_non_yesno_f1_mean": 69.77
+        },
+        "kg_abstract_full": {
+          "f1_mean": 73.03,
+          "f1_std": 0.86,
+          "calls_mean": 1.291,
+          "vimqa_non_yesno_f1_mean": 69.84
+        },
+        "comparisons_95ci": {
+          "full_minus_global": [
+            0.58,
+            0.1,
+            1.07
+          ],
+          "graph_only_minus_global": [
+            0.36,
+            -0.17,
+            0.91
+          ],
+          "cue_only_minus_global": [
+            1.39,
+            0.81,
+            1.98
+          ],
+          "full_minus_cue_only": [
+            -0.81,
+            -1.33,
+            -0.29
+          ],
+          "graph_only_minus_cue_only": [
+            -1.03,
+            -1.62,
+            -0.48
+          ],
+          "full_minus_graph_only": [
+            0.22,
+            -0.21,
+            0.68
+          ]
+        }
+      }
+    },
+    "C2_ColdStart_Inject_20B_and_9B": {
+      "oracle__eps_0": {
+        "static_fallback": {
+          "f1_mean": 70.65,
+          "f1_std": 0.0,
+          "calls_mean": 1.0,
+          "vimqa_non_yesno_f1_mean": 71.72
+        },
+        "global_beta_0kg": {
+          "f1_mean": 75.98,
+          "f1_std": 0.46,
+          "calls_mean": 1.0,
+          "vimqa_non_yesno_f1_mean": 72.8
+        },
+        "kg_graph_only": {
+          "f1_mean": 76.21,
+          "f1_std": 0.54,
+          "calls_mean": 1.0,
+          "vimqa_non_yesno_f1_mean": 72.71
+        },
+        "question_cue_only": {
+          "f1_mean": 76.59,
+          "f1_std": 0.68,
+          "calls_mean": 1.0,
+          "vimqa_non_yesno_f1_mean": 74.41
+        },
+        "kg_abstract_full": {
+          "f1_mean": 76.27,
+          "f1_std": 0.69,
+          "calls_mean": 1.0,
+          "vimqa_non_yesno_f1_mean": 72.8
+        },
+        "comparisons_95ci": {
+          "full_minus_global": [
+            0.29,
+            -0.28,
+            0.86
+          ],
+          "graph_only_minus_global": [
+            0.23,
+            -0.39,
+            0.87
+          ],
+          "cue_only_minus_global": [
+            0.61,
+            0.02,
+            1.2
+          ],
+          "full_minus_cue_only": [
+            -0.33,
+            -0.88,
+            0.25
+          ],
+          "graph_only_minus_cue_only": [
+            -0.38,
+            -0.95,
+            0.21
+          ],
+          "full_minus_graph_only": [
+            0.05,
+            -0.42,
+            0.53
+          ]
+        }
+      },
+      "label_free__eps_0.1": {
+        "static_fallback": {
+          "f1_mean": 70.65,
+          "f1_std": 0.0,
+          "calls_mean": 1.101,
+          "vimqa_non_yesno_f1_mean": 71.72
+        },
+        "global_beta_0kg": {
+          "f1_mean": 75.06,
+          "f1_std": 1.15,
+          "calls_mean": 1.169,
+          "vimqa_non_yesno_f1_mean": 72.1
+        },
+        "kg_graph_only": {
+          "f1_mean": 71.84,
+          "f1_std": 2.0,
+          "calls_mean": 1.169,
+          "vimqa_non_yesno_f1_mean": 69.39
+        },
+        "question_cue_only": {
+          "f1_mean": 71.68,
+          "f1_std": 1.42,
+          "calls_mean": 1.169,
+          "vimqa_non_yesno_f1_mean": 69.55
+        },
+        "kg_abstract_full": {
+          "f1_mean": 70.27,
+          "f1_std": 1.73,
+          "calls_mean": 1.169,
+          "vimqa_non_yesno_f1_mean": 69.04
+        },
+        "comparisons_95ci": {
+          "full_minus_global": [
+            -4.79,
+            -5.62,
+            -3.96
+          ],
+          "graph_only_minus_global": [
+            -3.22,
+            -4.05,
+            -2.42
+          ],
+          "cue_only_minus_global": [
+            -3.38,
+            -4.21,
+            -2.55
+          ],
+          "full_minus_cue_only": [
+            -1.41,
+            -2.22,
+            -0.62
+          ],
+          "graph_only_minus_cue_only": [
+            0.16,
+            -0.7,
+            0.98
+          ],
+          "full_minus_graph_only": [
+            -1.57,
+            -2.41,
+            -0.76
+          ]
+        }
+      },
+      "label_free__eps_0.15": {
+        "static_fallback": {
+          "f1_mean": 70.65,
+          "f1_std": 0.0,
+          "calls_mean": 1.145,
+          "vimqa_non_yesno_f1_mean": 71.72
+        },
+        "global_beta_0kg": {
+          "f1_mean": 74.29,
+          "f1_std": 0.63,
+          "calls_mean": 1.242,
+          "vimqa_non_yesno_f1_mean": 70.11
+        },
+        "kg_graph_only": {
+          "f1_mean": 71.64,
+          "f1_std": 1.35,
+          "calls_mean": 1.242,
+          "vimqa_non_yesno_f1_mean": 69.38
+        },
+        "question_cue_only": {
+          "f1_mean": 71.81,
+          "f1_std": 1.29,
+          "calls_mean": 1.242,
+          "vimqa_non_yesno_f1_mean": 69.58
+        },
+        "kg_abstract_full": {
+          "f1_mean": 70.24,
+          "f1_std": 2.32,
+          "calls_mean": 1.242,
+          "vimqa_non_yesno_f1_mean": 68.28
+        },
+        "comparisons_95ci": {
+          "full_minus_global": [
+            -4.06,
+            -4.93,
+            -3.22
+          ],
+          "graph_only_minus_global": [
+            -2.65,
+            -3.41,
+            -1.91
+          ],
+          "cue_only_minus_global": [
+            -2.48,
+            -3.32,
+            -1.64
+          ],
+          "full_minus_cue_only": [
+            -1.58,
+            -2.37,
+            -0.81
+          ],
+          "graph_only_minus_cue_only": [
+            -0.17,
+            -0.95,
+            0.58
+          ],
+          "full_minus_graph_only": [
+            -1.41,
+            -2.11,
+            -0.72
+          ]
+        }
+      }
+    },
+    "C3b_SilentDegradation": {
+      "oracle__eps_0": {
+        "static_fallback": {
+          "f1_mean": 41.83,
+          "f1_std": 0.09,
+          "calls_mean": 1.0,
+          "vimqa_non_yesno_f1_mean": 34.21
+        },
+        "global_beta_0kg": {
+          "f1_mean": 72.13,
+          "f1_std": 0.73,
+          "calls_mean": 1.0,
+          "vimqa_non_yesno_f1_mean": 69.56
+        },
+        "kg_graph_only": {
+          "f1_mean": 73.01,
+          "f1_std": 0.76,
+          "calls_mean": 1.0,
+          "vimqa_non_yesno_f1_mean": 69.14
+        },
+        "question_cue_only": {
+          "f1_mean": 73.28,
+          "f1_std": 0.61,
+          "calls_mean": 1.0,
+          "vimqa_non_yesno_f1_mean": 69.41
+        },
+        "kg_abstract_full": {
+          "f1_mean": 73.0,
+          "f1_std": 0.92,
+          "calls_mean": 1.0,
+          "vimqa_non_yesno_f1_mean": 68.83
+        },
+        "comparisons_95ci": {
+          "full_minus_global": [
+            0.87,
+            0.26,
+            1.48
+          ],
+          "graph_only_minus_global": [
+            0.88,
+            0.27,
+            1.52
+          ],
+          "cue_only_minus_global": [
+            1.15,
+            0.46,
+            1.87
+          ],
+          "full_minus_cue_only": [
+            -0.28,
+            -0.9,
+            0.29
+          ],
+          "graph_only_minus_cue_only": [
+            -0.27,
+            -0.88,
+            0.33
+          ],
+          "full_minus_graph_only": [
+            -0.01,
+            -0.57,
+            0.57
+          ]
+        }
+      },
+      "label_free__eps_0.1": {
+        "static_fallback": {
+          "f1_mean": 41.83,
+          "f1_std": 0.09,
+          "calls_mean": 1.202,
+          "vimqa_non_yesno_f1_mean": 34.21
+        },
+        "global_beta_0kg": {
+          "f1_mean": 71.64,
+          "f1_std": 2.56,
+          "calls_mean": 1.202,
+          "vimqa_non_yesno_f1_mean": 68.18
+        },
+        "kg_graph_only": {
+          "f1_mean": 72.74,
+          "f1_std": 1.37,
+          "calls_mean": 1.202,
+          "vimqa_non_yesno_f1_mean": 68.81
+        },
+        "question_cue_only": {
+          "f1_mean": 72.81,
+          "f1_std": 0.33,
+          "calls_mean": 1.202,
+          "vimqa_non_yesno_f1_mean": 69.22
+        },
+        "kg_abstract_full": {
+          "f1_mean": 72.2,
+          "f1_std": 1.22,
+          "calls_mean": 1.202,
+          "vimqa_non_yesno_f1_mean": 68.65
+        },
+        "comparisons_95ci": {
+          "full_minus_global": [
+            0.56,
+            -0.08,
+            1.22
+          ],
+          "graph_only_minus_global": [
+            1.1,
+            0.46,
+            1.71
+          ],
+          "cue_only_minus_global": [
+            1.16,
+            0.42,
+            1.9
+          ],
+          "full_minus_cue_only": [
+            -0.6,
+            -1.26,
+            0.05
+          ],
+          "graph_only_minus_cue_only": [
+            -0.07,
+            -0.74,
+            0.57
+          ],
+          "full_minus_graph_only": [
+            -0.53,
+            -1.14,
+            0.11
+          ]
+        }
+      },
+      "label_free__eps_0.15": {
+        "static_fallback": {
+          "f1_mean": 41.83,
+          "f1_std": 0.09,
+          "calls_mean": 1.289,
+          "vimqa_non_yesno_f1_mean": 34.21
+        },
+        "global_beta_0kg": {
+          "f1_mean": 72.37,
+          "f1_std": 1.13,
+          "calls_mean": 1.289,
+          "vimqa_non_yesno_f1_mean": 69.95
+        },
+        "kg_graph_only": {
+          "f1_mean": 72.78,
+          "f1_std": 1.37,
+          "calls_mean": 1.289,
+          "vimqa_non_yesno_f1_mean": 68.99
+        },
+        "question_cue_only": {
+          "f1_mean": 72.56,
+          "f1_std": 0.86,
+          "calls_mean": 1.289,
+          "vimqa_non_yesno_f1_mean": 68.76
+        },
+        "kg_abstract_full": {
+          "f1_mean": 72.94,
+          "f1_std": 1.2,
+          "calls_mean": 1.289,
+          "vimqa_non_yesno_f1_mean": 70.34
+        },
+        "comparisons_95ci": {
+          "full_minus_global": [
+            0.56,
+            -0.03,
+            1.17
+          ],
+          "graph_only_minus_global": [
+            0.4,
+            -0.28,
+            1.09
+          ],
+          "cue_only_minus_global": [
+            0.18,
+            -0.55,
+            0.94
+          ],
+          "full_minus_cue_only": [
+            0.38,
+            -0.27,
+            1.04
+          ],
+          "graph_only_minus_cue_only": [
+            0.22,
+            -0.49,
+            0.93
+          ],
+          "full_minus_graph_only": [
+            0.16,
+            -0.48,
+            0.81
+          ]
+        }
+      }
+    },
+    "C1_EN_DomainFlip_Hotpot_to_NewsQA": {
+      "oracle__eps_0": {
+        "static_fallback": {
+          "f1_mean": 70.93,
+          "f1_std": 0.0,
+          "calls_mean": 1.0
+        },
+        "global_beta_0kg": {
+          "f1_mean": 69.52,
+          "f1_std": 0.63,
+          "calls_mean": 1.0
+        },
+        "kg_graph_only": {
+          "f1_mean": 70.38,
+          "f1_std": 0.74,
+          "calls_mean": 1.0
+        },
+        "question_cue_only": {
+          "f1_mean": 70.01,
+          "f1_std": 0.75,
+          "calls_mean": 1.0
+        },
+        "kg_abstract_full": {
+          "f1_mean": 69.93,
+          "f1_std": 1.07,
+          "calls_mean": 1.0
+        },
+        "comparisons_95ci": {
+          "full_minus_global": [
+            0.41,
+            -0.11,
+            0.93
+          ],
+          "graph_only_minus_global": [
+            0.86,
+            0.25,
+            1.46
+          ],
+          "cue_only_minus_global": [
+            0.49,
+            -0.13,
+            1.13
+          ],
+          "full_minus_cue_only": [
+            -0.08,
+            -0.72,
+            0.55
+          ],
+          "graph_only_minus_cue_only": [
+            0.37,
+            -0.19,
+            0.92
+          ],
+          "full_minus_graph_only": [
+            -0.45,
+            -1.06,
+            0.2
+          ]
+        }
+      },
+      "label_free__eps_0.1": {
+        "static_fallback": {
+          "f1_mean": 70.93,
+          "f1_std": 0.0,
+          "calls_mean": 1.205
+        },
+        "global_beta_0kg": {
+          "f1_mean": 70.24,
+          "f1_std": 1.28,
+          "calls_mean": 1.205
+        },
+        "kg_graph_only": {
+          "f1_mean": 70.77,
+          "f1_std": 0.37,
+          "calls_mean": 1.205
+        },
+        "question_cue_only": {
+          "f1_mean": 70.23,
+          "f1_std": 1.01,
+          "calls_mean": 1.205
+        },
+        "kg_abstract_full": {
+          "f1_mean": 70.93,
+          "f1_std": 0.43,
+          "calls_mean": 1.205
+        },
+        "comparisons_95ci": {
+          "full_minus_global": [
+            0.69,
+            0.23,
+            1.17
+          ],
+          "graph_only_minus_global": [
+            0.53,
+            0.1,
+            0.96
+          ],
+          "cue_only_minus_global": [
+            -0.01,
+            -0.6,
+            0.57
+          ],
+          "full_minus_cue_only": [
+            0.7,
+            0.17,
+            1.24
+          ],
+          "graph_only_minus_cue_only": [
+            0.54,
+            -0.02,
+            1.11
+          ],
+          "full_minus_graph_only": [
+            0.16,
+            -0.2,
+            0.54
+          ]
+        }
+      },
+      "label_free__eps_0.15": {
+        "static_fallback": {
+          "f1_mean": 70.93,
+          "f1_std": 0.0,
+          "calls_mean": 1.291
+        },
+        "global_beta_0kg": {
+          "f1_mean": 69.64,
+          "f1_std": 0.9,
+          "calls_mean": 1.291
+        },
+        "kg_graph_only": {
+          "f1_mean": 70.34,
+          "f1_std": 0.6,
+          "calls_mean": 1.291
+        },
+        "question_cue_only": {
+          "f1_mean": 70.11,
+          "f1_std": 0.55,
+          "calls_mean": 1.291
+        },
+        "kg_abstract_full": {
+          "f1_mean": 70.76,
+          "f1_std": 0.26,
+          "calls_mean": 1.291
+        },
+        "comparisons_95ci": {
+          "full_minus_global": [
+            1.12,
+            0.52,
+            1.71
+          ],
+          "graph_only_minus_global": [
+            0.7,
+            0.15,
+            1.27
+          ],
+          "cue_only_minus_global": [
+            0.47,
+            -0.1,
+            1.04
+          ],
+          "full_minus_cue_only": [
+            0.65,
+            0.15,
+            1.14
+          ],
+          "graph_only_minus_cue_only": [
+            0.24,
+            -0.26,
+            0.73
+          ],
+          "full_minus_graph_only": [
+            0.41,
+            -0.04,
+            0.85
+          ]
+        }
+      }
+    }
+  }
+}

@@ -48,7 +48,7 @@ from agentrouter_train.routing_utils import load_backbone_latencies, parse_backb
 from agentrouter_train.text_utils import exact_match, f1_score  # noqa: E402
 from ContinualLearning.baselines import FlatLinUCB, StaticRouterBaseline  # noqa: E402
 from ContinualLearning.data_loader import load_paper_models_dataset  # noqa: E402
-from ContinualLearning.onboarding import select_stratified_probes  # noqa: E402
+from ContinualLearning.onboarding import compute_inductive_prior, select_stratified_probes  # noqa: E402
 from ContinualLearning.reward import compute_label_free_rewards  # noqa: E402
 from kg_abstract import ContinualKGMemory  # noqa: E402
 from kg_abstract.memory import GLOBAL_NODE  # noqa: E402
@@ -677,11 +677,19 @@ def _run_h3_continual_test(
                                 active_pool.append(na)
                                 lin.register_agent(na)
                                 for mk, mem in mems.items():
-                                    mem.register_agent(na)
+                                    prior = compute_inductive_prior(na, mem)
+                                    mem.register_agent(na, prior_by_node=prior)
+                                    pw = 0.35
                                     for pi in probes:
                                         if na in pi["f1"]:
                                             pr = compute_label_free_rewards([na], pi["answers"], pi["entity_names"], pi["reading"], is_yesno=pi.get("is_yesno", False)).get(na, 0.0)
-                                            mem.update(na, nkey[mk](pi), pr, apply_decay=False)
+                                            an_p = nkey[mk](pi)
+                                            for c_node, w_node in an_p.items():
+                                                mem.alpha[na][c_node] = mem.alpha[na].get(c_node, mem.alpha0) + pw * w_node * pr
+                                                mem.beta[na][c_node] = mem.beta[na].get(c_node, mem.beta0) + pw * w_node * (1.0 - pr)
+                                            if mem.global_weight > 0.0 and GLOBAL_NODE not in an_p:
+                                                mem.alpha[na][GLOBAL_NODE] = mem.alpha[na].get(GLOBAL_NODE, mem.alpha0) + pw * pr
+                                                mem.beta[na][GLOBAL_NODE] = mem.beta[na].get(GLOBAL_NODE, mem.beta0) + pw * (1.0 - pr)
                                 for pi in probes:
                                     if na in pi["f1"]:
                                         pr = compute_label_free_rewards([na], pi["answers"], pi["entity_names"], pi["reading"], is_yesno=pi.get("is_yesno", False)).get(na, 0.0)
