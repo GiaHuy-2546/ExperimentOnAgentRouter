@@ -36,6 +36,68 @@ DEFAULT_BACKBONE_LATENCY_MIN: Dict[str, float] = {
     "gemma2_2b": 47.8,
 }
 
+# Large-4 squad (+ Qwen3.5-9B optional). Values are rough proxy seconds/call on L4 24GB
+# UNTIL overwritten by real measurements from `telemetry_large4.json` (Step 1).
+LARGE4_BACKBONES = ("qwen2p5_7b", "llama3_8b", "mixtral_8x7b", "gpt_oss_20b")
+DEFAULT_LARGE4_LATENCY_SEC: Dict[str, float] = {
+    "qwen2p5_7b": 1.0,
+    "llama3_8b": 1.1,
+    "mixtral_8x7b": 3.5,
+    "gpt_oss_20b": 2.2,
+    "qwen3p5_9b": 1.3,
+}
+
+
+def load_backbone_latencies(
+    telemetry_path: Optional[str] = None,
+    lang: Optional[str] = None,
+    prompt: Optional[str] = None,
+    include_small: bool = True,
+) -> Tuple[Dict[str, float], bool]:
+    """
+    Load per-backbone latency (seconds/call) from `telemetry_large4.json` if provided.
+    Falls back to proxy defaults (`is_measured=False`) when the telemetry file is absent.
+    Supports both flat `{llm: sec}` and nested `{models: {llm: {by_lang, by_prompt, by_lang_prompt, mean_sec}}}`.
+    """
+    import json
+    import os
+
+    costs: Dict[str, float] = {}
+    if include_small:
+        for k, v_min in DEFAULT_BACKBONE_LATENCY_MIN.items():
+            costs[k] = float(v_min)
+    costs.update({k: float(v) for k, v in DEFAULT_LARGE4_LATENCY_SEC.items()})
+    is_measured = False
+
+    if telemetry_path and os.path.exists(telemetry_path):
+        with open(telemetry_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        models = data.get("models", data) if isinstance(data, dict) else {}
+        if isinstance(models, dict):
+            for llm_key, entry in models.items():
+                k = str(llm_key).strip().lower()
+                if isinstance(entry, (int, float)):
+                    costs[k] = float(entry)
+                    is_measured = True
+                    continue
+                if not isinstance(entry, dict):
+                    continue
+                val = None
+                if lang and prompt:
+                    val = entry.get("by_lang_prompt", {}).get(f"{lang}:{prompt}")
+                if val is None and lang:
+                    v_l = entry.get("by_lang", {}).get(lang)
+                    val = v_l.get("latency_sec") if isinstance(v_l, dict) else v_l
+                if val is None and prompt:
+                    v_p = entry.get("by_prompt", {}).get(prompt)
+                    val = v_p.get("latency_sec") if isinstance(v_p, dict) else v_p
+                if val is None:
+                    val = entry.get("mean_latency_sec", entry.get("latency_sec", entry.get("sec_per_call")))
+                if isinstance(val, (int, float)) and val > 0:
+                    costs[k] = float(val)
+                    is_measured = True
+    return costs, is_measured
+
 
 def parse_backbone_role(agent_id: str) -> Tuple[str, str]:
     m = re.match(r"^BACKBONE::(.+?)::AGENT::(.+)$", str(agent_id or ""), flags=re.I)

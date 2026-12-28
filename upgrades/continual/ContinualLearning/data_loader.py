@@ -28,9 +28,9 @@ BASE_DATA_DIR = Path(__file__).resolve().parents[3] / "data" / "agentrouter_llm_
 
 DEFAULT_VIEW_BY_DATASET = {
     "hotpotqa": "graph",
-    "newsqa": "cut",
+    "newsqa": "full",
     "vimqa": "graph",
-    "viquad": "cut",
+    "viquad": "full",
 }
 
 _VI_YES_NO_PATTERNS = (
@@ -42,14 +42,29 @@ _VI_YES_NO_PATTERNS = (
     "cùng thuộc",
     "có thuộc",
     "hay không",
+    "đúng hay sai",
 )
-_VI_YES_SET = {"đúng", "có", "yes", "true", "phải", "đúng vậy", "chính xác"}
-_VI_NO_SET = {"không", "sai", "no", "false", "không phải", "không đúng"}
+_VI_YES_SET = {"đúng", "có", "yes", "true", "phải", "đúng vậy", "đúng rồi", "chính xác", "vâng", "có phải"}
+_VI_NO_SET = {"không", "sai", "no", "false", "không phải", "không đúng", "chưa"}
+_EN_YES_NO_PREFIX = (
+    "is ", "are ", "was ", "were ", "do ", "does ", "did ",
+    "has ", "have ", "had ", "can ", "could ", "will ", "would ",
+)
+
+
+def is_yesno_question(question: str, dataset: str = "") -> bool:
+    """Detect yes/no question from wording only (never from gold label)."""
+    q_low = (question or "").strip().lower()
+    if not q_low:
+        return False
+    ds = (dataset or "").lower()
+    if ds in ("vimqa", "viquad"):
+        return any(p in q_low for p in _VI_YES_NO_PATTERNS) or q_low.endswith(("không?", "không", "chưa?", "chưa"))
+    return q_low.startswith(_EN_YES_NO_PREFIX) and " or " not in q_low
 
 
 def normalize_vi_yes_no(answer: str, question: str) -> str:
-    q_low = (question or "").lower()
-    if not any(p in q_low for p in _VI_YES_NO_PATTERNS):
+    if not is_yesno_question(question, "vimqa"):
         return answer
     key = canon_for_match(answer)
     if not key:
@@ -178,6 +193,176 @@ def load_dataset(
                 "question": question,
                 "context": str(q_rec.get("context", "") or ""),
                 "gold": gold,
+                "entity_names": ent_names,
+                "motifs": motifs,
+                "answers": answers,
+                "tokens": tokens,
+                "f1": f1_map,
+                "em": em_map,
+            }
+        )
+    return items
+
+
+def load_paper_models_dataset(
+    dataset_name: str,
+    repo_root: Optional[Path] = None,
+    split: str = "validation",
+    prompts: Sequence[str] = ("raw",),
+    include_llms: Optional[Sequence[str]] = None,
+    include_qwen9b: bool = False,
+    qwen9b_prompt: Optional[str] = None,
+    limit: int = 0,
+) -> List[Dict[str, Any]]:
+    """
+    Load locked 4-paper-model answers from `data/llm_answers/paper_models/<split>/<task>/`
+    paired with `data/questions/<split>/<task>/{questions,gold}.parquet`.
+    Optionally merges `Qwen3.5-9B` from `data/llm_answers/<split>/<task>/large_llm_answers.parquet`.
+    """
+    import re
+    from collections import Counter
+    import pandas as pd
+
+    root = Path(repo_root) if repo_root else Path(__file__).resolve().parents[3]
+    ds = dataset_name.lower().strip()
+    ans_dir = root / "data" / "llm_answers" / "paper_models" / split / ds
+    q_dir = root / "data" / "questions" / split / ds
+
+    ans_df = pd.read_parquet(ans_dir / "agent_answers.parquet")
+    folds_path = ans_dir / "folds.csv"
+    fold_map: Dict[str, int] = {}
+    if folds_path.exists():
+        fdf = pd.read_csv(folds_path)
+        fold_map = dict(zip(fdf["qid"].astype(str), fdf["fold"].astype(int)))
+
+    q_df = pd.read_parquet(q_dir / "questions.parquet")
+    g_df = pd.read_parquet(q_dir / "gold.parquet")
+    if "fold" in q_df.columns:
+        q_df = q_df.drop(columns=["fold"])
+    df = q_df.merge(g_df, on="qid")
+    wanted = set(ans_df["qid"].astype(str))
+    df = df[df["qid"].astype(str).isin(wanted)].sort_values("qid").reset_index(drop=True)
+    if limit and limit > 0:
+        df = df.iloc[:limit].reset_index(drop=True)
+
+    prompt_set = set(prompts)
+    llm_set = set(include_llms) if include_llms is not None else None
+    ans_lookup: Dict[str, Dict[str, Tuple[str, int, int]]] = defaultdict(dict)
+    for row in ans_df.itertuples(index=False):
+        pr = str(row.prompt)
+        llm = str(row.llm)
+        if pr not in prompt_set:
+            continue
+        if llm_set is not None and llm not in llm_set:
+            continue
+        aid = f"BACKBONE::{llm}::AGENT::{pr}"
+        pt = int(getattr(row, "tokens_in", 0) or 0)
+        ct = int(getattr(row, "tokens_out", 0) or 0)
+        ans_lookup[str(row.qid)][aid] = (str(row.answer or ""), pt, ct)
+
+    # Optional Qwen3.5-9B plug-and-play injection
+    if include_qwen9b:
+        big_path = root / "data" / "llm_answers" / split / ds / "large_llm_answers.parquet"
+        if big_path.exists():
+            big_df = pd.read_parquet(big_path)
+            if qwen9b_prompt is None:
+                avail = sorted(big_df["prompt"].astype(str).unique().tolist())
+                pick_p = "raw" if "raw" in avail else (avail[0] if avail else "")
+            else:
+                pick_p = qwen9b_prompt
+            for row in big_df[big_df["prompt"].astype(str) == pick_p].itertuples(index=False):
+                aid = f"BACKBONE::qwen3p5_9b::AGENT::{pick_p}"
+                pt = int(getattr(row, "tokens_in", 0) or 0)
+                ct = int(getattr(row, "tokens_out", 0) or 0)
+                ans_lookup[str(row.qid)][aid] = (str(row.answer or ""), pt, ct)
+
+    cap_re = re.compile(
+        r"\b(?:[A-ZĐÀ-Ỹ][a-zà-ỹ0-9'-]+(?:\s+(?:of|the|in|on|at|for|and|de|van|von|al|[A-ZĐÀ-Ỹ][a-zà-ỹ0-9'-]+)){0,4})\b"
+    )
+    num_re = re.compile(r"\b\d{4}\b|\b\d+(?:[.,]\d+)?%?\b")
+    sent_re = re.compile(r"(?<=[.!?])\s+")
+
+    def _fast_extract(text: str) -> Tuple[List[Dict[str, Any]], List[Tuple[str, str, str]]]:
+        sents = [s.strip() for s in sent_re.split(str(text or "")) if s.strip()]
+        counts: Counter[str] = Counter()
+        types: Dict[str, str] = {}
+        sent_ents: List[List[str]] = []
+        for s in sents:
+            found: List[str] = []
+            for m in cap_re.finditer(s):
+                nm = " ".join(m.group(0).split())
+                if len(nm) >= 2:
+                    counts[nm] += 1
+                    types.setdefault(nm, "ENT")
+                    if nm not in found:
+                        found.append(nm)
+            for m in num_re.finditer(s):
+                nm = m.group(0)
+                counts[nm] += 1
+                types.setdefault(nm, "DATE" if (len(nm) == 4 and nm.isdigit() and 1000 <= int(nm) <= 2100) else "NUM")
+                if nm not in found:
+                    found.append(nm)
+            if found:
+                sent_ents.append(found[:12])
+        top = [nm for nm, _ in counts.most_common(120)]
+        top_set = set(top)
+        ents = [{"id": nm, "type": types.get(nm, "ENT"), "mentions": int(counts[nm])} for nm in top]
+        inc: List[Tuple[str, str, str]] = []
+        rel_seen: Dict[str, int] = {}
+        for g in sent_ents:
+            gg = [nm for nm in g if nm in top_set][:8]
+            for i in range(len(gg)):
+                for j in range(i + 1, min(i + 3, len(gg))):
+                    rid = f"cooc:{i}_{j}"
+                    rel_seen[rid] = rel_seen.get(rid, 0) + 1
+                    inc.append((gg[i], rid, "inc:src"))
+                    inc.append((rid, gg[j], "inc:tgt"))
+        for rid, cnt in rel_seen.items():
+            ents.append({"id": rid, "type": "REL", "mentions": cnt})
+        return ents, inc
+
+    items: List[Dict[str, Any]] = []
+    for row in df.itertuples(index=False):
+        qid = str(row.qid)
+        raw_map = ans_lookup.get(qid, {})
+        if not raw_map:
+            continue
+        question = str(row.question or "")
+        reading = str(getattr(row, "reading", "") or getattr(row, "context", "") or "")
+        context = str(getattr(row, "context", "") or reading)
+        gold = str(row.gold or "")
+        yn_flag = is_yesno_question(question, ds)
+        if ds == "vimqa":
+            gold = normalize_vi_yes_no(gold, question)
+
+        ents_raw, inc_raw = _fast_extract(reading)
+        g_dict = _build_graph_from_extract({"question": question, "gold": gold, "context": reading}, [ents_raw, inc_raw])
+        motifs = extract_motifs_and_types(g_dict)
+        ent_names = [e["id"] for e in g_dict["entities"] if e["type"] != "REL"]
+
+        answers: Dict[str, str] = {}
+        tokens: Dict[str, int] = {}
+        f1_map: Dict[str, float] = {}
+        em_map: Dict[str, int] = {}
+        for aid, (ans_txt, pt, ct) in raw_map.items():
+            norm_ans = normalize_vi_yes_no(ans_txt, question) if ds == "vimqa" else ans_txt
+            answers[aid] = norm_ans
+            tokens[aid] = pt + ct
+            f1_map[aid] = f1_score(norm_ans, gold)
+            em_map[aid] = exact_match(norm_ans, gold)
+
+        items.append(
+            {
+                "dataset": ds,
+                "qid": qid,
+                "group": str(getattr(row, "group", qid) or qid),
+                "fold": int(fold_map.get(qid, 0)),
+                "split": split,
+                "question": question,
+                "context": context,
+                "reading": reading,
+                "gold": gold,
+                "is_yesno": yn_flag,
                 "entity_names": ent_names,
                 "motifs": motifs,
                 "answers": answers,
