@@ -207,26 +207,55 @@ def load_task_bundle(
     limit: int = 0,
     include_qwen9b: bool = True,
 ) -> Dict[str, Any]:
-    """Load locked paper_models answers, questions, gold, folds, and optional Qwen3.5-9B."""
+    """Load locked paper_models answers, questions, gold, folds, and optional Qwen3.5-9B (`validation` ONLY)."""
+    if split != "validation":
+        raise ValueError(f"Refusing split={split!r}: use `load_task_bundle_split(..., allow_test=True)` for Step 4B single-shot test!")
+    return load_task_bundle_split(
+        task=task,
+        repo_root=repo_root,
+        split="validation",
+        allow_test=False,
+        limit=limit,
+        include_qwen9b=include_qwen9b,
+    )
+
+
+def load_task_bundle_split(
+    task: str,
+    repo_root: Path = REPO_ROOT,
+    split: str = "validation",
+    allow_test: bool = False,
+    models: Optional[Sequence[str]] = None,
+    prompts: Optional[Sequence[str]] = None,
+    limit: int = 0,
+    include_qwen9b: bool = True,
+) -> Dict[str, Any]:
+    """Load paper_models answers, questions, gold, folds (if validation), logprobs (if present), and optional Qwen3.5-9B."""
     import pandas as pd
 
-    if split != "validation":
-        raise ValueError(f"Refusing split={split!r}: Steps 0-2 must only touch 'validation'!")
+    if split == "test" and not allow_test:
+        raise ValueError("Refusing to load `test` split without `allow_test=True` (Freeze Gate guardrail)!")
 
     ans_dir = repo_root / "data" / "llm_answers" / "paper_models" / split / task
     q_dir = repo_root / "data" / "questions" / split / task
 
     ans_df = pd.read_parquet(ans_dir / "agent_answers.parquet")
-    folds_df = pd.read_csv(ans_dir / "folds.csv")
     q_df = pd.read_parquet(q_dir / "questions.parquet")
     g_df = pd.read_parquet(q_dir / "gold.parquet")
     if "fold" in q_df.columns:
         q_df = q_df.drop(columns=["fold"])
-    df = q_df.merge(g_df, on="qid").merge(folds_df[["qid", "fold"]], on="qid")
+    df = q_df.merge(g_df, on="qid")
+    folds_path = ans_dir / "folds.csv"
+    if split == "validation" and folds_path.exists():
+        folds_df = pd.read_csv(folds_path)
+        df = df.merge(folds_df[["qid", "fold"]], on="qid")
+    else:
+        df["fold"] = 0
+
     wanted = set(ans_df["qid"].astype(str))
     df = df[df["qid"].astype(str).isin(wanted)].sort_values("qid").reset_index(drop=True)
     if len(df) != len(wanted):
-        raise RuntimeError(f"{task}: expected {len(wanted)} questions, found {len(df)}")
+        raise RuntimeError(f"{split}/{task}: expected {len(wanted)} questions, found {len(df)}")
     if limit and limit > 0:
         df = df.iloc[:limit].reset_index(drop=True)
 
@@ -244,10 +273,16 @@ def load_task_bundle(
         for qid, q, c, r, g, gr, f, yn in zip(qids, questions, contexts, readings, golds, groups, folds, is_yesno)
     ]
 
-    # Index agent answers + token counts + cut_off flags
     ans_lookup: Dict[Tuple[str, str, str], str] = {}
     tok_lookup: Dict[Tuple[str, str, str], Tuple[int, int, bool]] = {}
+    lp_lookup: Dict[Tuple[str, str, str], Tuple[float, float]] = {}
+    has_lp = "mean_logprob" in ans_df.columns
+    avail_llms = [m for m in LARGE4_BACKBONES if m in set(ans_df["llm"].astype(str).unique().tolist())]
+    use_llms = [m for m in models if m in avail_llms] if models is not None else avail_llms
     prompts_avail = sorted(p for p in ans_df["prompt"].astype(str).unique().tolist() if p != "reason")
+    if prompts is not None:
+        prompts_avail = [p for p in prompts if p in prompts_avail]
+
     for row in ans_df.itertuples(index=False):
         qid = str(row.qid)
         llm = str(row.llm)
@@ -260,13 +295,19 @@ def load_task_bundle(
             int(getattr(row, "tokens_out", 0) or 0),
             bool(getattr(row, "cut_off", False)),
         )
+        if has_lp:
+            mlp = getattr(row, "mean_logprob", float("nan"))
+            mmg = getattr(row, "mean_margin", float("nan"))
+            lp_lookup[(qid, llm, pr)] = (float(mlp) if mlp is not None else float("nan"), float(mmg) if mmg is not None else float("nan"))
 
     matrix: Dict[str, List[str]] = {}
     tokens_in: Dict[str, np.ndarray] = {}
     tokens_out: Dict[str, np.ndarray] = {}
     cut_off: Dict[str, np.ndarray] = {}
+    mean_logprob: Dict[str, np.ndarray] = {}
+    mean_margin: Dict[str, np.ndarray] = {}
     q_map = dict(zip(qids, questions))
-    for llm in LARGE4_BACKBONES:
+    for llm in use_llms:
         for pr in prompts_avail:
             aid = agent_id(llm, pr)
             matrix[aid] = [clean_ans(ans_lookup.get((qid, llm, pr), ""), q_map[qid], task) for qid in qids]
@@ -276,10 +317,12 @@ def load_task_bundle(
             tokens_in[aid] = np.array(ti, dtype=np.int32)
             tokens_out[aid] = np.array(to, dtype=np.int32)
             cut_off[aid] = np.array(co, dtype=bool)
+            if has_lp:
+                mean_logprob[aid] = np.array([lp_lookup.get((qid, llm, pr), (float("nan"), float("nan")))[0] for qid in qids], dtype=np.float64)
+                mean_margin[aid] = np.array([lp_lookup.get((qid, llm, pr), (float("nan"), float("nan")))[1] for qid in qids], dtype=np.float64)
 
-    # Audit counts
     audit_by_llm: Dict[str, Any] = {}
-    for llm in LARGE4_BACKBONES:
+    for llm in use_llms:
         miss = sum((qid, llm, pr) not in ans_lookup for qid in qids for pr in prompts_avail)
         empties = sum(
             (canon_for_match(matrix[agent_id(llm, pr)][i]) in INVALID_VOTE_ANSWERS)
@@ -289,7 +332,7 @@ def load_task_bundle(
         cuts = sum(int(cut_off[agent_id(llm, pr)].sum()) for pr in prompts_avail)
         mean_tin = float(np.mean([tokens_in[agent_id(llm, pr)].mean() for pr in prompts_avail])) if prompts_avail else 0.0
         mean_tout = float(np.mean([tokens_out[agent_id(llm, pr)].mean() for pr in prompts_avail])) if prompts_avail else 0.0
-        audit_by_llm[llm] = {
+        rec_a: Dict[str, Any] = {
             "expected": len(qids) * len(prompts_avail),
             "missing": int(miss),
             "empty_or_invalid": int(empties),
@@ -297,8 +340,13 @@ def load_task_bundle(
             "mean_tokens_in": round(mean_tin, 1),
             "mean_tokens_out": round(mean_tout, 1),
         }
+        if has_lp and prompts_avail:
+            all_lp = np.concatenate([mean_logprob[agent_id(llm, pr)] for pr in prompts_avail])
+            valid_lp = all_lp[~np.isnan(all_lp)]
+            rec_a["logprob_coverage_pct"] = round(100.0 * len(valid_lp) / max(len(all_lp), 1), 1)
+            rec_a["mean_logprob"] = round(float(valid_lp.mean()), 4) if len(valid_lp) else None
+        audit_by_llm[llm] = rec_a
 
-    # Optional Qwen3.5-9B
     qwen9b: Dict[str, Any] = {"available": False, "prompts": [], "matrix": {}, "tokens_in": {}, "tokens_out": {}, "audit": {}}
     if include_qwen9b:
         big_path = repo_root / "data" / "llm_answers" / split / task / "large_llm_answers.parquet"
@@ -332,6 +380,7 @@ def load_task_bundle(
 
     return {
         "task": task,
+        "split": split,
         "lang": TASK_LANG[task],
         "n": len(qids),
         "qids": qids,
@@ -340,11 +389,14 @@ def load_task_bundle(
         "groups": groups,
         "folds": folds,
         "is_yesno": is_yesno,
+        "llms": use_llms,
         "prompts": prompts_avail,
         "matrix": matrix,
         "tokens_in": tokens_in,
         "tokens_out": tokens_out,
         "cut_off": cut_off,
+        "mean_logprob": mean_logprob,
+        "mean_margin": mean_margin,
         "qwen9b": qwen9b,
         "audit": {
             "n_questions": len(qids),
@@ -352,7 +404,9 @@ def load_task_bundle(
             "yesno_count": int(is_yesno.sum()),
             "yesno_share_pct": round(100.0 * float(is_yesno.mean()), 2),
             "yes_label_share_within_yesno_pct": yn_yes_share,
+            "llms": use_llms,
             "prompts": prompts_avail,
+            "has_logprobs": has_lp,
             "by_llm": audit_by_llm,
             "qwen9b": qwen9b["audit"],
         },

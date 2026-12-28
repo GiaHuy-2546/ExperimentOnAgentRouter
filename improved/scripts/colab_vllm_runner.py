@@ -23,6 +23,7 @@ import pyarrow  # noqa: F401  (import before torch on Windows/Linux safety)
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -35,7 +36,7 @@ import urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import pandas as pd
 
@@ -297,6 +298,47 @@ def build_link_prompts(
     return prompts, meta_rows
 
 
+def _extract_logprob_stats(token_ids: Sequence[int], tok_logprobs: Any) -> Dict[str, float]:
+    """Extract compact confidence metrics from vLLM per-token top-k logprobs."""
+    nan = float("nan")
+    if not tok_logprobs:
+        return {"mean_logprob": nan, "min_logprob": nan, "sum_logprob": nan, "mean_margin": nan, "mean_entropy": nan}
+    chosen_lps: List[float] = []
+    margins: List[float] = []
+    entropies: List[float] = []
+    for idx, lp_dict in enumerate(tok_logprobs):
+        if not lp_dict:
+            continue
+        vals: List[float] = []
+        chosen_val: Optional[float] = None
+        tid = token_ids[idx] if idx < len(token_ids) else None
+        for k_id, obj in lp_dict.items():
+            v = float(getattr(obj, "logprob", obj))
+            vals.append(v)
+            if tid is not None and int(k_id) == int(tid):
+                chosen_val = v
+        if not vals:
+            continue
+        vals.sort(reverse=True)
+        if chosen_val is None:
+            chosen_val = vals[0]
+        chosen_lps.append(chosen_val)
+        if len(vals) >= 2:
+            margins.append(vals[0] - vals[1])
+        ps = [math.exp(max(v, -50.0)) for v in vals]
+        ent = -sum(p * math.log(max(p, 1e-12)) for p in ps if p > 0.0)
+        entropies.append(ent)
+    if not chosen_lps:
+        return {"mean_logprob": nan, "min_logprob": nan, "sum_logprob": nan, "mean_margin": nan, "mean_entropy": nan}
+    return {
+        "mean_logprob": round(sum(chosen_lps) / len(chosen_lps), 5),
+        "min_logprob": round(min(chosen_lps), 5),
+        "sum_logprob": round(sum(chosen_lps), 5),
+        "mean_margin": round(sum(margins) / len(margins), 5) if margins else 0.0,
+        "mean_entropy": round(sum(entropies) / len(entropies), 5) if entropies else 0.0,
+    }
+
+
 def build_answer_prompts(
     df: pd.DataFrame,
     task: str,
@@ -304,6 +346,7 @@ def build_answer_prompts(
     cfg: Dict[str, Any],
     roles: Dict[str, Dict[str, Dict[str, Any]]],
     tokenizer,
+    selected_prompts: Optional[Sequence[str]] = None,
 ) -> Tuple[List[str], List[Tuple[str, str]]]:
     lang = TASK_LANG[task]
     is_harmony = bool(cfg.get("harmony", False))
@@ -311,6 +354,7 @@ def build_answer_prompts(
     max_new = 256 if is_harmony else int(KIND_CFG["direct"]["max_tokens"][lang])
     max_prompt = int(cfg["max_model_len"]) - max_new - 64
     prefix = "" if is_harmony else str(KIND_CFG["direct"]["prefix"])
+    use_prompts = list(selected_prompts) if selected_prompts else list(SETTINGS)
 
     prompts: List[str] = []
     meta_rows: List[Tuple[str, str]] = []
@@ -320,7 +364,7 @@ def build_answer_prompts(
         question = str(row.question or "")
         reading = str(getattr(row, "reading", "") or getattr(row, "context", "") or "")
 
-        for sid in SETTINGS:
+        for sid in use_prompts:
             role = roles[lang][agent_id("qwen2p5_3b", sid)]
             system, user = direct_messages(lang, role["role"], role["prompt"], question, reading)
             msgs = OpenAILLM._build_messages(cfg["hf"], system, user)
@@ -502,26 +546,39 @@ def _ollama_generate_batch(
 # ==============================================================================
 # Unified runner (auto-picks Ollama for Mixtral on L4, vLLM for everything else)
 # ==============================================================================
-def run_single_model(llm_key: str, tasks: List[str], phases: List[str], out_root: Path, dry_run: bool = False) -> None:
+def run_single_model(
+    llm_key: str,
+    tasks: List[str],
+    phases: List[str],
+    out_root: Path,
+    dry_run: bool = False,
+    split: str = "validation",
+    selected_prompts: Optional[Sequence[str]] = None,
+    logprobs: int = 0,
+) -> None:
     cfg = dict(PAPER_MODELS[llm_key])
     roles = load_roles()
     is_harmony = bool(cfg.get("harmony", False))
+    use_prompts = list(selected_prompts) if selected_prompts else list(SETTINGS)
+    for pr in use_prompts:
+        if pr not in SETTINGS:
+            raise ValueError(f"Unknown prompt {pr!r}; expected subset of {SETTINGS}")
 
     if dry_run:
         from transformers import AutoTokenizer
 
         tok_id = cfg["hf"]
-        print(f"[DRY-RUN] Checking tokenizer & prompt building for {llm_key} ({tok_id}) ...")
+        print(f"[DRY-RUN] Checking tokenizer & prompt building for {llm_key} ({tok_id}), split={split}, prompts={use_prompts}, logprobs={logprobs} ...")
         tokenizer = AutoTokenizer.from_pretrained(tok_id)
         for task in tasks:
-            q_df = pd.read_parquet(REPO / "data" / "questions" / "validation" / task / "questions.parquet").head(2)
+            q_df = pd.read_parquet(REPO / "data" / "questions" / split / task / "questions.parquet").head(2)
             for ph in phases:
                 if ph == "links":
                     ps, ms = build_link_prompts(q_df, task, llm_key, cfg, tokenizer)
                 else:
-                    ps, ms = build_answer_prompts(q_df, task, llm_key, cfg, roles, tokenizer)
+                    ps, ms = build_answer_prompts(q_df, task, llm_key, cfg, roles, tokenizer, selected_prompts=use_prompts)
                 max_len = max(len(tokenizer.encode(p, add_special_tokens=False)) for p in ps)
-                print(f"  [OK] {llm_key} | {task:8s} | {ph:7s} -> {len(ps)} prompts, max_tokens={max_len}")
+                print(f"  [OK] {llm_key} | {split}/{task:8s} | {ph:7s} -> {len(ps)} prompts, max_tokens={max_len}")
         return
 
     import torch
@@ -535,18 +592,21 @@ def run_single_model(llm_key: str, tasks: List[str], phases: List[str], out_root
     # Check already-completed shards before loading any model
     todo = []
     for task in tasks:
-        q_df = pd.read_parquet(REPO / "data" / "questions" / "validation" / task / "questions.parquet")
-        expected_rows = len(q_df) * len(SETTINGS)
+        q_df = pd.read_parquet(REPO / "data" / "questions" / split / task / "questions.parquet")
         parts_dir = out_root / task / "parts"
         parts_dir.mkdir(parents=True, exist_ok=True)
         for ph in phases:
+            expected_rows = len(q_df) * (len(SETTINGS) if ph == "links" else len(use_prompts))
             fname = f"kg_links_{llm_key}.parquet" if ph == "links" else f"agent_answers_{llm_key}.parquet"
             fpath = parts_dir / fname
             if fpath.exists():
                 try:
-                    n_have = len(pd.read_parquet(fpath, columns=["qid"]))
-                    if n_have >= expected_rows:
-                        print(f"[SKIP] {llm_key} | {task} | {ph} already complete ({n_have}/{expected_rows} rows)")
+                    existing = pd.read_parquet(fpath, columns=["qid", "prompt"])
+                    n_have = len(existing)
+                    have_prompts = set(existing["prompt"].astype(str).unique().tolist())
+                    prompts_ok = (ph == "links") or set(use_prompts).issubset(have_prompts)
+                    if n_have >= expected_rows and prompts_ok:
+                        print(f"[SKIP] {llm_key} | {split}/{task} | {ph} already complete ({n_have}/{expected_rows} rows)")
                         continue
                 except Exception:
                     pass
@@ -586,7 +646,7 @@ def run_single_model(llm_key: str, tasks: List[str], phases: List[str], out_root
     for task, ph, fpath, q_df in todo:
         lang = TASK_LANG[task]
         t0 = time.time()
-        print(f"\n[RUN] {llm_key} | {task} ({len(q_df)} qs) | phase={ph} ...", flush=True)
+        print(f"\n[RUN] {llm_key} | {split}/{task} ({len(q_df)} qs) | phase={ph} | prompts={use_prompts if ph == 'answers' else SETTINGS} | logprobs={logprobs} ...", flush=True)
 
         if ph == "links":
             prompts, meta_rows = build_link_prompts(q_df, task, llm_key, cfg, tokenizer)
@@ -594,7 +654,7 @@ def run_single_model(llm_key: str, tasks: List[str], phases: List[str], out_root
             stops = None if is_harmony else list(KIND_CFG["links"]["stop"])
             temp = 0.0
         else:
-            prompts, meta_rows = build_answer_prompts(q_df, task, llm_key, cfg, roles, tokenizer)
+            prompts, meta_rows = build_answer_prompts(q_df, task, llm_key, cfg, roles, tokenizer, selected_prompts=use_prompts)
             max_toks = 256 if is_harmony else int(KIND_CFG["direct"]["max_tokens"][lang])
             stops = None if is_harmony else list(KIND_CFG["direct"]["stop"])
             temp = 0.3
@@ -607,20 +667,24 @@ def run_single_model(llm_key: str, tasks: List[str], phases: List[str], out_root
         else:
             from vllm import SamplingParams
 
-            sp = SamplingParams(temperature=temp, max_tokens=max_toks, stop=stops)
+            sp_kwargs: Dict[str, Any] = {"temperature": temp, "max_tokens": max_toks, "stop": stops}
+            if ph == "answers" and logprobs > 0:
+                sp_kwargs["logprobs"] = int(logprobs)
+            sp = SamplingParams(**sp_kwargs)
             v_outs = engine.generate(prompts, sp)
             raw_outs = []
             for out in v_outs:
                 cand = out.outputs[0]
-                raw_outs.append(
-                    {
-                        "text": cand.text,
-                        "stop_reason": cand.stop_reason,
-                        "finish_reason": cand.finish_reason,
-                        "tokens_in": int(len(out.prompt_token_ids)),
-                        "tokens_out": int(len(cand.token_ids)),
-                    }
-                )
+                rec_out: Dict[str, Any] = {
+                    "text": cand.text,
+                    "stop_reason": cand.stop_reason,
+                    "finish_reason": cand.finish_reason,
+                    "tokens_in": int(len(out.prompt_token_ids)),
+                    "tokens_out": int(len(cand.token_ids)),
+                }
+                if ph == "answers" and logprobs > 0:
+                    rec_out.update(_extract_logprob_stats(cand.token_ids, getattr(cand, "logprobs", None)))
+                raw_outs.append(rec_out)
 
         records = []
         if ph == "links":
@@ -644,82 +708,146 @@ def run_single_model(llm_key: str, tasks: List[str], phases: List[str], out_root
                 ans = parse_answer(full_reply, lang)
                 if ans == "No answer" and is_harmony and full_reply:
                     ans = OpenAILLM._limit_words(full_reply.splitlines()[-1].strip().strip('"'), 25) or "No answer"
-                records.append(
-                    {
-                        "qid": qid,
-                        "llm": llm_key,
-                        "prompt": sid,
-                        "answer": ans,
-                        "reasoning": "",
-                        "tokens_in": r["tokens_in"],
-                        "tokens_out": r["tokens_out"],
-                        "cut_off": bool(r["finish_reason"] == "length"),
-                        "run_id": f"colab_{llm_key}",
-                    }
-                )
+                rec = {
+                    "qid": qid,
+                    "llm": llm_key,
+                    "prompt": sid,
+                    "answer": ans,
+                    "reasoning": "",
+                    "tokens_in": r["tokens_in"],
+                    "tokens_out": r["tokens_out"],
+                    "cut_off": bool(r["finish_reason"] == "length"),
+                    "run_id": f"colab_{llm_key}_{split}",
+                }
+                if logprobs > 0:
+                    for k_lp in ("mean_logprob", "min_logprob", "sum_logprob", "mean_margin", "mean_entropy"):
+                        rec[k_lp] = r.get(k_lp, float("nan"))
+                records.append(rec)
 
         pd.DataFrame(records).to_parquet(fpath, index=False)
         print(f"[SAVED] {fpath} ({len(records)} rows) in {time.time() - t0:.1f}s", flush=True)
 
 
-def merge_shards(tasks: List[str], out_root: Path) -> None:
-    expected_llms = list(PAPER_MODELS.keys())
+def merge_shards(
+    tasks: List[str],
+    out_root: Path,
+    models: Optional[Sequence[str]] = None,
+    phases: Optional[Sequence[str]] = None,
+    split: str = "validation",
+    selected_prompts: Optional[Sequence[str]] = None,
+) -> None:
+    expected_llms = list(models) if models else list(PAPER_MODELS.keys())
+    merge_phases = set(phases) if phases else {"links", "answers"}
+    use_prompts = list(selected_prompts) if selected_prompts else None
+    grand_total = 0
+
     for task in tasks:
         tdir = out_root / task
         pdir = tdir / "parts"
         ans_dfs, link_dfs = [], []
         missing = []
         for llm_key in expected_llms:
-            ap = pdir / f"agent_answers_{llm_key}.parquet"
-            lp = pdir / f"kg_links_{llm_key}.parquet"
-            if ap.exists():
-                ans_dfs.append(pd.read_parquet(ap))
-            else:
-                missing.append(str(ap))
-            if lp.exists():
-                link_dfs.append(pd.read_parquet(lp))
-            else:
-                missing.append(str(lp))
+            if "answers" in merge_phases:
+                ap = pdir / f"agent_answers_{llm_key}.parquet"
+                if ap.exists():
+                    df_a = pd.read_parquet(ap)
+                    if use_prompts is not None:
+                        df_a = df_a[df_a["prompt"].astype(str).isin(use_prompts)].copy()
+                    ans_dfs.append(df_a)
+                else:
+                    missing.append(str(ap))
+            if "links" in merge_phases:
+                lp = pdir / f"kg_links_{llm_key}.parquet"
+                if lp.exists():
+                    link_dfs.append(pd.read_parquet(lp))
+                else:
+                    missing.append(str(lp))
 
         if missing:
             raise FileNotFoundError(f"[{task}] Missing shards before merge:\n  " + "\n  ".join(missing))
 
-        merged_ans = pd.concat(ans_dfs, ignore_index=True).sort_values(["qid", "llm", "prompt"]).reset_index(drop=True)
-        merged_links = pd.concat(link_dfs, ignore_index=True).sort_values(["qid", "llm", "prompt"]).reset_index(drop=True)
+        msg_parts = []
+        if ans_dfs:
+            merged_ans = (
+                pd.concat(ans_dfs, ignore_index=True)
+                .drop_duplicates(subset=["qid", "llm", "prompt"], keep="last")
+                .sort_values(["qid", "llm", "prompt"])
+                .reset_index(drop=True)
+            )
+            merged_ans.to_parquet(tdir / "agent_answers.parquet", index=False)
+            n_q = merged_ans["qid"].nunique()
+            n_m = merged_ans["llm"].nunique()
+            n_p = merged_ans["prompt"].nunique()
+            lp_ok = int(merged_ans["mean_logprob"].notna().sum()) if "mean_logprob" in merged_ans.columns else 0
+            cut_n = int(merged_ans["cut_off"].sum()) if "cut_off" in merged_ans.columns else 0
+            grand_total += len(merged_ans)
+            msg_parts.append(f"answers={len(merged_ans)} ({n_q}q x {n_m}m x {n_p}p, cut_off={cut_n}, logprobs={lp_ok})")
+            # Integrity check against questions.parquet ONLY (NEVER reads gold.parquet!)
+            q_path = REPO / "data" / "questions" / split / task / "questions.parquet"
+            if q_path.exists():
+                expected_q = len(pd.read_parquet(q_path, columns=["qid"]))
+                expected_rows = expected_q * len(expected_llms) * (len(use_prompts) if use_prompts else n_p)
+                if len(merged_ans) != expected_rows:
+                    raise RuntimeError(f"[{task}] Row mismatch: got {len(merged_ans)}, expected {expected_rows} ({expected_q}q)")
 
-        merged_ans.to_parquet(tdir / "agent_answers.parquet", index=False)
-        merged_links.to_parquet(tdir / "kg_links.parquet", index=False)
+        if link_dfs:
+            merged_links = (
+                pd.concat(link_dfs, ignore_index=True)
+                .drop_duplicates(subset=["qid", "llm", "prompt"], keep="last")
+                .sort_values(["qid", "llm", "prompt"])
+                .reset_index(drop=True)
+            )
+            merged_links.to_parquet(tdir / "kg_links.parquet", index=False)
+            msg_parts.append(f"kg_links={len(merged_links)}")
 
-        src_folds = REPO / "data" / "llm_answers" / "validation" / task / "folds.csv"
-        if src_folds.exists():
-            shutil.copy2(src_folds, tdir / "folds.csv")
+        if split == "validation":
+            src_folds = REPO / "data" / "llm_answers" / "validation" / task / "folds.csv"
+            if src_folds.exists():
+                shutil.copy2(src_folds, tdir / "folds.csv")
 
-        print(f"[MERGED] {task}: agent_answers={len(merged_ans)} rows, kg_links={len(merged_links)} rows")
+        print(f"[MERGED] {split}/{task}: " + ", ".join(msg_parts), flush=True)
+    if grand_total:
+        print(f"[AUDIT OK — NO GOLD TOUCHED] Total merged answer rows across {len(tasks)} tasks: {grand_total:,}", flush=True)
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Colab Pro runner for 4 AgentRouter paper models.")
+    ap = argparse.ArgumentParser(description="Colab Pro runner for AgentRouter paper models (full or B-Lite).")
     ap.add_argument("--model", choices=list(PAPER_MODELS.keys()), help="Single model key to run in this process")
+    ap.add_argument("--split", choices=("validation", "test"), default="validation")
     ap.add_argument("--phases", default="links,answers", help="Comma-separated: links,answers")
+    ap.add_argument("--prompts", default=",".join(SETTINGS), help="Comma-separated prompt subset for answers phase")
+    ap.add_argument("--logprobs", type=int, default=0, help="Top-k token logprobs to record during answers phase (e.g. 5)")
     ap.add_argument("--tasks", default="hotpotqa,newsqa,vimqa,viquad")
-    ap.add_argument("--out-root", default=str(REPO / "data" / "llm_answers" / "paper_models" / "validation"))
-    ap.add_argument("--merge", action="store_true", help="Merge all 4 models' shards into final parquet files")
+    ap.add_argument("--out-root", default="", help="Output root (defaults to data/llm_answers/paper_models/<split>)")
+    ap.add_argument("--merge", action="store_true", help="Merge model shards into final parquet files")
+    ap.add_argument("--merge-models", default=",".join(PAPER_MODELS.keys()), help="Comma-separated models to merge")
     ap.add_argument("--dry-run", action="store_true", help="Validate tokenizers & prompt templates without GPU weights")
     args = ap.parse_args()
 
     tasks = [t.strip() for t in args.tasks.split(",") if t.strip()]
-    out_root = Path(args.out_root)
+    phases = [p.strip() for p in args.phases.split(",") if p.strip()]
+    selected_prompts = [p.strip() for p in args.prompts.split(",") if p.strip()]
+    out_root = Path(args.out_root) if args.out_root else (REPO / "data" / "llm_answers" / "paper_models" / args.split)
     out_root.mkdir(parents=True, exist_ok=True)
 
     if args.merge:
-        merge_shards(tasks, out_root)
+        merge_models = [m.strip() for m in args.merge_models.split(",") if m.strip()]
+        merge_shards(tasks, out_root, models=merge_models, phases=phases, split=args.split, selected_prompts=selected_prompts)
         return
 
     if not args.model:
         ap.error("Specify --model <key> or --merge")
 
-    phases = [p.strip() for p in args.phases.split(",") if p.strip()]
-    run_single_model(args.model, tasks, phases, out_root, dry_run=args.dry_run)
+    run_single_model(
+        args.model,
+        tasks,
+        phases,
+        out_root,
+        dry_run=args.dry_run,
+        split=args.split,
+        selected_prompts=selected_prompts,
+        logprobs=int(args.logprobs),
+    )
 
 
 if __name__ == "__main__":
