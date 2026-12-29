@@ -383,7 +383,14 @@ def _fit_eval_qwen9b(
     task = b_te["task"]
     if not b_tr["qwen9b"]["available"] or not b_te["qwen9b"]["available"]:
         return {"available": False}
-    aid_9b = agent_id("qwen3p5_9b", prompt_9b)
+    common_prompts = sorted(set(b_tr["qwen9b"]["prompts"]) & set(b_te["qwen9b"]["prompts"]))
+    if prompt_9b in common_prompts:
+        chosen_p = prompt_9b
+    elif common_prompts:
+        chosen_p = common_prompts[0]
+    else:
+        return {"available": False, "reason": f"no shared prompt between val={b_tr['qwen9b']['prompts']} and test={b_te['qwen9b']['prompts']}"}
+    aid_9b = agent_id("qwen3p5_9b", chosen_p)
     if aid_9b not in b_tr["qwen9b"]["matrix"] or aid_9b not in b_te["qwen9b"]["matrix"]:
         return {"available": False, "reason": f"{aid_9b} missing"}
 
@@ -579,8 +586,28 @@ def _run_h3_continual_test(
             _attach_ablation_views(e_items)
             val_ds[t], eval_ds[t] = v_items, e_items
 
+    # Harmonize Qwen3.5-9B key across EN (reason) and VI (raw) so C2 Cold-Start has 100% coverage on both HotpotQA & ViMQA!
+    q9_aid = "BACKBONE::qwen3p5_9b::AGENT::default"
+    for _ds_map in (val_ds, eval_ds):
+        for _t, _items in _ds_map.items():
+            for _it in _items:
+                _cands = [a for a in list(_it["answers"].keys()) if "qwen3p5_9b" in a]
+                if not _cands:
+                    continue
+                _pick = next((a for a in _cands if a.endswith("::raw")), _cands[0])
+                _it["answers"][q9_aid] = _it["answers"][_pick]
+                _it["f1"][q9_aid] = _it["f1"][_pick]
+                if _pick in _it.get("tokens", {}):
+                    _it["tokens"][q9_aid] = _it["tokens"][_pick]
+                for _old in _cands:
+                    if _old != q9_aid:
+                        _it["answers"].pop(_old, None)
+                        _it["f1"].pop(_old, None)
+
     base_agents = [agent_id(m, "raw") for m in models]
-    q9_aid = next((a for it in eval_ds["hotpotqa"] for a in it["answers"] if "qwen3p5_9b" in a), None)
+    has_q9_all = any(q9_aid in it["answers"] for it in eval_ds["hotpotqa"]) and any(q9_aid in it["answers"] for it in eval_ds["vimqa"])
+    if not has_q9_all:
+        q9_aid = None
 
     def _corrupt_tail(items: List[Dict[str, Any]], bad_aid: str, mode: str, seed: int) -> Tuple[List[Dict[str, Any]], int]:
         rng = random.Random(seed)
@@ -830,7 +857,7 @@ def _render_cpu_report(res: Dict[str, Any]) -> str:
         best_c = c4 if c4["listwise_scorer"]["f1"] >= c3["listwise_scorer"]["f1"] else c3
         nyn = f"9B={q9['qwen3p5_9b_single']['non_yesno']['f1']} -> {best_c['listwise_scorer']['non_yesno']['f1']} ({fmt_ci(best_c['vimqa_non_yesno_listwise_vs_qwen9b'])})" if t == "vimqa" and "non_yesno" in best_c["listwise_scorer"] else "-"
         L.append(
-            f"| {t} | {q9['qwen3p5_9b_single']['f1']} | {c3['listwise_scorer']['f1']} | {c4['listwise_scorer']['f1']} | "
+            f"| {t} ({q9['qwen3p5_9b_agent'].split('::')[-1]}) | {q9['qwen3p5_9b_single']['f1']} | {c3['listwise_scorer']['f1']} | {c4['listwise_scorer']['f1']} | "
             f"{fmt_ci(best_c['listwise_vs_qwen9b_single'])} | {nyn} |"
         )
 
