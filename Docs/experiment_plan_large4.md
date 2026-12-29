@@ -112,9 +112,9 @@ Toàn bộ thực nghiệm được tách thành **2 trục độc lập** để
 | **2c** | **Kernel CPU #3:** Gói **E5** (H3 Continual `C1/C2/C3` + `ε-Audit`) | **Kaggle CPU** *(song song)* | ~10–20 phút | **ĐÃ XONG** | `results/large_model/two_axis/e5/out/` |
 | **2d** | **Kernel GPU T4 #1:** Gói **E1a** (`original_fixed` vs `formula_fixed` PyG GNN) | **Kaggle GPU T4** *(<2GB VRAM)* | ~5–10 phút | **ĐÃ XONG** | `results/large_model/two_axis/e1a/out/` |
 | **3** | **Bước 1:** Telemetry 50 câu/bộ × 3 model vLLM tuần tự | **Colab Pro L4 (24GB)** | ~15–25 phút | **ĐÃ XONG** | `telemetry_large4.json`, `e1b_e2_pareto_real.json` |
-| **4** | **Bước 3: FREEZE GATE** — Chốt cấu hình cuối | **Thảo luận nhóm** | — | **TIẾP THEO** | `frozen_large4_config.json` |
-| **5a** | **Bước 4A:** Sinh tập `test` B-Lite (3 vLLM × 2–3 prompt, 0 KG-LLM, `logprobs=5`) | **Colab Pro L4 (24GB)** | ~2–3.5 giờ | **Chờ Bước 3** | Parquet đáp án `test` (chưa chấm) |
-| **5b** | **Bước 4B:** Chấm xác nhận 1 lần trên `6,699` câu `test` | **Kaggle CPU** (+ T4 10p) | ~20–30 phút | **Chờ Bước 4A** | Toàn bộ bảng, 95% CI, Pareto cuối |
+| **4** | **Bước 3: FREEZE GATE** — Chốt cấu hình cuối | **Thảo luận nhóm** | — | **ĐÃ XONG** | `frozen_large4_config.json` |
+| **5a** | **Bước 4A:** Sinh tập `test` B-Lite (3 vLLM × 3 prompt, 0 KG-LLM, `logprobs=5`) | **Colab Pro L4 (24GB)** | ~3–4.8 giờ | **ĐÃ XONG** | `data/llm_answers/paper_models/test/*/agent_answers.parquet` (`60,291` dòng) |
+| **5b** | **Bước 4B:** Chấm xác nhận 1 lần trên `6,699` câu `test` | **Kaggle CPU + T4** | ~1.5 giờ CPU + 10p T4 | **ĐÃ XONG** | `test_final_report.md`, `test_final_results.json` |
 
 ---
 
