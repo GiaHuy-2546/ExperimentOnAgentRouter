@@ -115,6 +115,7 @@ Toàn bộ thực nghiệm được tách thành **2 trục độc lập** để
 | **4** | **Bước 3: FREEZE GATE** — Chốt cấu hình cuối | **Thảo luận nhóm** | — | **ĐÃ XONG** | `frozen_large4_config.json` |
 | **5a** | **Bước 4A:** Sinh tập `test` B-Lite (3 vLLM × 3 prompt, 0 KG-LLM, `logprobs=5`) | **Colab Pro L4 (24GB)** | ~3–4.8 giờ | **ĐÃ XONG** | `data/llm_answers/paper_models/test/*/agent_answers.parquet` (`60,291` dòng) |
 | **5b** | **Bước 4B:** Chấm xác nhận 1 lần trên `6,699` câu `test` | **Kaggle CPU + T4** | ~1.5 giờ CPU + 10p T4 | **ĐÃ XONG** | `test_final_report.md`, `test_final_results.json` |
+| **6** | **Báo cáo nháp & phân tích kết quả** (theo khung 5 phần `ditmeAgentRouter`) | **Local / Docs** | — | **ĐÃ LƯU NHÁP** | `Docs/draft_report_large4.md` *(chưa sửa câu chữ cuối)* |
 
 ---
 
