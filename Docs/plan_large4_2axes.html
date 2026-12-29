@@ -739,46 +739,46 @@
       <div class="box">
         <div class="box-head">
           <div>
-            <h2>2. Kế hoạch 5 bước sắp tới</h2>
-            <p>Chạy rộng hết trên <strong>CPU Kaggle</strong> trước để có kết quả tốt nhất và trung thực nhất; chỉ dùng GPU đúng 2 chỗ (Bước 1 &amp; Bước 4).</p>
+            <h2>2. Tiến độ 5 bước &mdash; <span style="color:#059669;">ĐÃ HOÀN TẤT 100%</span></h2>
+            <p>Toàn bộ thực nghiệm 2 Trục trên <strong>validation (2,608 câu)</strong> và <strong>tập test chốt (6,699 câu, chấm đúng 1 lần)</strong> đã hoàn tất và push lên <code>main</code>.</p>
           </div>
         </div>
 
         <div class="roadmap">
-          <div class="rm-step">
-            <div class="rm-top"><span class="rm-num">Bước 0</span><span class="rm-pill">Local nhẹ</span></div>
+          <div class="rm-step is-main">
+            <div class="rm-top"><span class="rm-num">Bước 0</span><span class="rm-pill cpu">✓ Xong</span></div>
             <h4>Vá nền sạch sẽ</h4>
-            <p>Dùng 1 bộ đọc chung, sửa NewsQA sang bản đầy đủ, vá bộ tự chấm thưởng cho nhánh thích nghi, tách riêng lát cắt câu không phải đúng/sai của ViMQA.</p>
-          </div>
-
-          <div class="rm-step">
-            <div class="rm-top"><span class="rm-num">Bước 1</span><span class="rm-pill gpu">GPU ngắn</span></div>
-            <h4>Đo tốc độ thật</h4>
-            <p>Chạy mẫu nhỏ tuần tự từng model trên cùng 1 GPU để lấy tốc độ (giây/câu) và VRAM thật làm thước đo cho bước dừng sớm.</p>
+            <p>Chuẩn hóa bộ đọc chung, NewsQA <code>full</code>, vá bộ tự chấm thưởng Continual, tách lát <code>ViMQA Non-Yes/No</code>.</p>
           </div>
 
           <div class="rm-step is-main">
-            <div class="rm-top"><span class="rm-num">Bước 2 · Trọng tâm</span><span class="rm-pill cpu">100% CPU</span></div>
-            <h4>Chạy đủ 2 Trục trên Val</h4>
-            <p>Chạy trọn vẹn <strong>Trục 1</strong> (tỉa pool, dừng sớm, Scorer, +9B) và <strong>Trục 2</strong> (H1, H2, H3) từ cache sẵn có — chưa cắt sớm nội dung CPU.</p>
+            <div class="rm-top"><span class="rm-num">Bước 1</span><span class="rm-pill cpu">✓ L4 xong</span></div>
+            <h4>Đo tốc độ thật</h4>
+            <p>L4 24GB tuần tự 50q/bộ: <code>max_VRAM=20.19 GB</code>, <code>sum=59.95 GB</code>; <code>20B</code> chậm ~5× EN / ~6× VI so với <code>7B</code>.</p>
           </div>
 
-          <div class="rm-step is-gate">
-            <div class="rm-top"><span class="rm-num">Bước 3</span><span class="rm-pill gate">Cổng Khóa</span></div>
+          <div class="rm-step is-main">
+            <div class="rm-top"><span class="rm-num">Bước 2 · Trọng tâm</span><span class="rm-pill cpu">✓ Val xong</span></div>
+            <h4>Chạy đủ 2 Trục trên Val</h4>
+            <p>Xong trọn <strong>E1a–E5 + Ablation Graph vs Cue</strong> (0-LLM, tỉa Mixtral, Listwise, Pareto, +9B, H1/H2/H3).</p>
+          </div>
+
+          <div class="rm-step is-main">
+            <div class="rm-top"><span class="rm-num">Bước 3</span><span class="rm-pill cpu">✓ Đã khóa</span></div>
             <h4>Chốt 1 cấu hình</h4>
-            <p>Khóa cứng hệ thống thắng trên <code>validation</code> (cấm sửa tham số nữa) và chọn thông điệp bài báo khớp đúng kết quả thật của Trục 2.</p>
+            <p>Khóa <code>frozen_large4_config.json</code> (3 vLLM &times; 3 prompt, 0 KG-LLM, <code>logprobs=5</code>), loại <code>H1b</code> &amp; <code>H2b</code>.</p>
           </div>
 
           <div class="rm-step is-final">
-            <div class="rm-top"><span class="rm-num">Bước 4</span><span class="rm-pill final">GPU gọn</span></div>
+            <div class="rm-top"><span class="rm-num">Bước 4</span><span class="rm-pill final">✓ Test xong</span></div>
             <h4>Chấm Test 1 lần</h4>
-            <p>Chỉ sinh 3 model vLLM &times; 2–3 prompt chốt (0 call KG-LLM, bỏ Mixtral, bật sẵn logprobs miễn phí) rồi chấm đúng 1 lần trên 6,699 câu.</p>
+            <p>Sinh <strong>60,291 calls</strong> (giảm <strong>81.2%</strong>) và chấm đúng 1 lần trên <strong>6,699 câu</strong> (<code>CPU + T4</code>, <code>commit 221a81a</code>).</p>
           </div>
         </div>
 
         <div class="paper-bar">
-          <div><strong>Mạch Mini Paper sau khi chạy xong:</strong> Mở bài (nghịch lý bài gốc) &rarr; Giải phẫu lỗi bài gốc &rarr; Hệ thống gọn 4 bước &rarr; Bảng Trục 1 (+Qwen3.5-9B) &amp; Kiểm chứng Trục 2 &rarr; Phân tích lỗi.</div>
-          <div style="color:#059669;font-weight:750;">Thắng hay thua ở Trục 2 đều có góc viết chắc!</div>
+          <div><strong>Kết luận Mini Paper (đã kiểm chứng trên Test):</strong> KG tỏa sáng ở <strong>H1a chọn bài đọc (+6.3% H / +2.6% V)</strong> &amp; <strong>H3 suy giảm âm thầm (C3b +1.4 vs 0-KG)</strong>; còn ở routing tĩnh &amp; hợp tác, <strong>Listwise Scorer + dừng sớm</strong> thắng <code>formula_fixed</code> trên 3/4 bộ và cắt 81.2% call LLM.</div>
+          <div style="color:#059669;font-weight:750;">Sẵn sàng viết báo cáo!</div>
         </div>
       </div>
 
@@ -792,8 +792,8 @@
       <div class="box">
         <div class="box-head">
           <div>
-            <h2>Ma trận Bài test: Đã có &amp; Sắp chạy</h2>
-            <p><strong>Màu ô = thuộc bài test nào</strong> (bấm vào 1 trong 6 màu bên dưới để làm nổi bật riêng bài test đó). <strong>Viền liền = Đã có số</strong>; <strong>Viền nét đứt = Sắp chạy</strong>.</p>
+            <h2>Ma trận Bài test: Đã hoàn tất 100% (Validation &amp; Tập Test chốt)</h2>
+            <p><strong>Màu ô = thuộc bài test nào</strong> (bấm vào 1 trong 6 màu bên dưới để làm nổi bật riêng bài test đó). <strong>Viền liền đậm = Đã có số chính thức</strong> (cả cột <strong>Tập Test 6,699 câu</strong> màu đỏ hồng).</p>
           </div>
         </div>
 
@@ -1021,16 +1021,16 @@
         </div>
 
         <!-- MATRIX B: AXIS 2 SPECIALIZED HYPOTHESIS TESTS (ZERO WASTED DASHES!) -->
-        <h3 style="margin:6px 0 10px;font-size:15.5px;font-weight:800;">Bảng B — 3 Bài kiểm chứng đặc thù của Trục 2 (Tím &amp; Cam · 100% CPU trên Val)</h3>
+        <h3 style="margin:6px 0 10px;font-size:15.5px;font-weight:800;">Bảng B — 3 Bài kiểm chứng đặc thù của Trục 2 (Tím &amp; Cam · Val + Test chốt)</h3>
         <div class="tbl-wrap" style="margin-bottom:18px;">
           <table class="mx filter-table">
             <thead>
               <tr>
-                <th class="left" style="width:27%;">Bài kiểm chứng</th>
-                <th style="width:20%;">Chạy trên dữ liệu nào?</th>
-                <th style="width:27%;">Đối đầu sòng phẳng</th>
-                <th style="width:14%;">Trạng thái (Val)</th>
-                <th class="th-test" style="width:12%;">Lên Tập Test?</th>
+                <th class="left" style="width:25%;">Bài kiểm chứng</th>
+                <th style="width:19%;">Chạy trên dữ liệu nào?</th>
+                <th style="width:29%;">Đối đầu sòng phẳng (Val &amp; Test)</th>
+                <th style="width:13%;">Trạng thái (Val)</th>
+                <th class="th-test" style="width:14%;">Tập Test chốt</th>
               </tr>
             </thead>
             <tbody>
@@ -1039,10 +1039,10 @@
                   <div class="rh-name">H1a &bull; Cô lập Đồ thị chọn bài đọc</div>
                   <div class="rh-note">Kiểm tra công lao thật của cạnh đồ thị (gold-span kept %)</div>
                 </td>
-                <td class="mc left-txt" data-grp="t3" data-st="done">HotpotQA &amp; ViMQA (700/698 multi-para; NewsQA/ViQuAD=0)</td>
-                <td class="mc left-txt" data-grp="t3" data-st="done"><code>H@4k</code>: tfidf 86.1 · +inq 86.6 · <strong>ppr_no_inq 91.1 · full 91.3</strong><br><code>V@4k</code>: tfidf 93.3 · +inq 93.7 · <strong>ppr_no_inq 95.3 · full 96.3</strong></td>
+                <td class="mc left-txt" data-grp="t3" data-st="done">HotpotQA &amp; ViMQA<br>Val: 700 / 698 &bull; Test: 2,400 / 1,650 multi-para</td>
+                <td class="mc left-txt" data-grp="t3" data-st="done"><code>Val H@4k</code>: tfidf 86.1 · +inq 86.6 · <strong>full 91.3 (+4.7)</strong><br><code>Test H@4k</code>: inq 84.0 · <strong>full 90.3 (+6.3)</strong> &bull; <code>V@4k</code>: 94.1 → <strong>96.6 (+2.6)</strong></td>
                 <td class="mc" data-grp="t3" data-st="done"><span class="v-big">✓ ĐẠT H1a</span><span class="v-sm">Cạnh +4.7 / +2.6</span></td>
-                <td class="mc na">Không cần</td>
+                <td class="mc" data-grp="t5" data-st="done"><span class="v-big">✓ ĐẠT TEST</span><span class="v-sm">H +6.3 · V +2.6</span></td>
               </tr>
 
               <tr>
@@ -1053,7 +1053,7 @@
                 <td class="mc left-txt" data-grp="t3" data-st="done">Toàn tập &amp; lát bất đồng <code>20B ≠ 7B</code> (H:182, V:258, N:182, Q:358)</td>
                 <td class="mc left-txt" data-grp="t3" data-st="done">All Δ: H +0.29 · V -0.02 · N <strong>-0.74</strong> · Q +0.25<br>Bất đồng Δ: H +1.01 · V N-Y/N +1.21 (CI ∋ 0)</td>
                 <td class="mc" data-grp="t3" data-st="done"><span class="v-big">✕ TRƯỢT</span><span class="v-sm">CI ∋ 0, hại N</span></td>
-                <td class="mc na">Bỏ khỏi Test 5</td>
+                <td class="mc na">Đã loại ở Bước 3</td>
               </tr>
 
               <tr>
@@ -1061,8 +1061,8 @@
                   <div class="rh-name">H2a &bull; Agent Routing đầu vào</div>
                   <div class="rh-note">Chọn 20B hay 7B/8B trước khi gọi LLM (bỏ n_paras)</div>
                 </td>
-                <td class="mc left-txt" data-grp="t3" data-st="done"><code>Mixed-EN</code> (1,210) &amp; <code>Mixed-VI</code> (1,398)<br>AUC: fmt=1.00 · topo=0.88</td>
-                <td class="mc left-txt" data-grp="t3" data-st="done"><code>EN</code>: static 72.04 · text 72.06 · topo 71.20 · combo 72.04<br><code>VI</code>: static 73.13 · fmt 74.77 · <strong>text 75.68</strong> · combo 75.46</td>
+                <td class="mc left-txt" data-grp="t3" data-st="done"><code>Mixed-VI</code> Val 1,398 / <strong>Test 2,799</strong><br>AUC fmt=1.00 · topo=0.87</td>
+                <td class="mc left-txt" data-grp="t3" data-st="done"><code>Val VI</code>: static 73.1 · <strong>text 75.7</strong> · topo 73.7 · combo 75.5<br><code>Test VI</code>: static 72.0 · fmt 73.9 · <strong>text 73.2 · combo 73.3</strong> · topo 72.0</td>
                 <td class="mc" data-grp="t3" data-st="done"><span class="v-big">~ ĐẠT VI</span><span class="v-sm">Text &gt; Topo (-1.97)</span></td>
                 <td class="mc" data-grp="t5" data-st="done"><span class="v-big">✓ ĐẠT VI</span><span class="v-sm">Text 73.2 · Topo 72.0</span></td>
               </tr>
@@ -1075,18 +1075,18 @@
                 <td class="mc left-txt" data-grp="t3" data-st="done">4 bộ lẻ &amp; <code>Mixed-EN/VI</code> (5-fold Nested CV)</td>
                 <td class="mc left-txt" data-grp="t3" data-st="done"><code>Mixed-VI</code>: 73.59 @1.03c (<strong>+1.84</strong> vs Qwen cố định)<br><code>Mixed-EN</code>: 72.23 (-0.93 vs Qwen 73.16)</td>
                 <td class="mc" data-grp="t3" data-st="done"><span class="v-big">~ HÒA</span><span class="v-sm">Chỉ thắng VI</span></td>
-                <td class="mc na">Không ưu tiên</td>
+                <td class="mc na">Đã loại ở Bước 3</td>
               </tr>
 
               <tr>
                 <td class="rhead" data-grp="t4">
                   <div class="rh-name">H3 &bull; Học thích nghi (Continual)</div>
-                  <div class="rh-note">Sau khi vá bộ tự chấm thưởng + kiểm toán nhỏ (5 seeds, Label-Free)</div>
+                  <div class="rh-note">Patched Reward + <code>ε-Audit</code> + <strong>Ablation Graph-Only vs Cue-Only</strong> (5 seeds)</div>
                 </td>
-                <td class="mc left-txt" data-grp="t4" data-st="done"><code>C1_VI</code> 73.39 (+1.04 vs 0-KG) &bull; <code>C2</code> 75.68 (+0.79 vs 0-KG, +5.03 vs Static) &bull; <code>C3b</code> 73.18 (+0.80 vs 0-KG, +31.35 vs Static)</td>
-                <td class="mc left-txt" data-grp="t4" data-st="done"><code>C1_EN</code> ε=0.15: 70.80 (+1.16 vs 0-KG, ngang Static) &bull; <code>C3a (FB)</code>: 74.19 @1.005c vs Static 75.04 @1.50c &bull; <code>ViMQA N-Y/N</code>: C2 74.27, C1_VI 69.86</td>
-                <td class="mc" data-grp="t4" data-st="done"><span class="v-big">✓ ĐẠT H3</span><span class="v-sm">ε=0.10–0.15 thắng 0-KG</span></td>
-                <td class="mc" data-grp="t5" data-st="done"><span class="v-big">✓ Xong (5s)</span><span class="v-sm">C3b +1.4 vs 0-KG</span></td>
+                <td class="mc left-txt" data-grp="t4" data-st="done"><code>C1_VI</code>, <code>C1_EN</code>, <code>C2</code> Cold-Start, <code>C3a</code> FB, <code>C3b</code> Silent Deg. (Val &amp; Test)</td>
+                <td class="mc left-txt" data-grp="t4" data-st="done"><code>Test ε=0.10</code>: <strong>C3b</strong> Full 68.0 / <strong>Graph 67.5</strong> / Cue 68.2 vs 0-KG 66.6 (Static 38.1)<br><strong>C1_EN</strong>: Graph 67.1 (+1.07) · <strong>C3a</strong>: Graph +0.48..1.48 · <strong>C1_VI</strong>: 72.4 (+0.45 vs Static) · <strong>C2</strong>: 69.8 (-0.71 vs 0-KG)</td>
+                <td class="mc" data-grp="t4" data-st="done"><span class="v-big">✓ ĐẠT H3</span><span class="v-sm">Graph &gt; 0-KG (Val)</span></td>
+                <td class="mc" data-grp="t5" data-st="done"><span class="v-big">✓ Xong (5s)</span><span class="v-sm">C3b +1.4 · Cue≥Full</span></td>
               </tr>
             </tbody>
           </table>
