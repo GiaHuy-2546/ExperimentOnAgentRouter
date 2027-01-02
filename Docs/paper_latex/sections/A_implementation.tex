@@ -1,0 +1,64 @@
+\section{Implementation Details}
+\label{app:implementation}
+
+\subsection{Knowledge graph construction}
+\label{app:kg}
+
+Section~\ref{sec:routing} describes the graph as defined in the AgentRouter paper. This section documents the differences between that definition, the released code and our implementation.
+
+\paragraph{Entities.}
+AgentRouter extracts named entities, temporal expressions and numbers with a spaCy pipeline. To apply the same procedure to both languages, we use language-independent rules that extract capitalized spans, numbers and dates. This introduces some noise, since sentence-initial words such as ``The'' can also be extracted.
+
+\paragraph{Relations.}
+AgentRouter labels the relation between two entities with the verb or dependency type that connects them, and entity pairs with the same label share a relation node. Our implementation connects each entity to the two entities that follow it in the same sentence and labels the relation by the positions of the two entities within the sentence. Pairs with the same positions share a relation node, including pairs from different sentences. In a sample of 60 HotpotQA questions, a graph contains on average 86 entities and 144 entity pairs, but only 13 distinct relation nodes. The relational information encoded by our KG is therefore limited, which should be taken into account when interpreting the results in Section~\ref{sec:kg}.
+
+\paragraph{Agent--entity edges.}
+In AgentRouter, each agent selects its entities through one LLM call. Our scoring function is a weighted sum of five features of an entity: whether it is mentioned in the question, whether it is one or two hops away from such an entity, its degree, and its frequency. The weights are fixed per prompting strategy; for instance, direct prompting assigns a high weight to entities mentioned in the question, whereas chain-of-thought assigns a high weight to entities two hops away. Each agent is connected to its 25 to 40 highest-scoring entities.
+
+\paragraph{Node features.}
+Nodes are initialized with fixed vectors derived from their names. The AgentRouter paper describes the initial question node as an embedding of the question text. In the released code, which we follow, the question node is identical for all questions. Question-specific information therefore reaches the router only through the entities.
+
+\subsection{Router}
+\label{app:router}
+
+We implement RouterGNN as a heterogeneous graph transformer \citep{hu2020hgt}, as in the released code, with two layers, a hidden size of 256 and two attention heads. The target temperature is $\tau = 0.25$. The model is optimized with AdamW for 10 epochs with a learning rate of $10^{-4}$. For each dataset, we train 15 routers (three seeds and five folds) and average their predicted distributions. In the released code, edge types are passed to the GNN in an order that does not match its parameters, so many edges are processed with the parameters of another edge type. We correct this error in the reduced systems, including \#5 and \#6.
+
+\subsection{Context selection}
+\label{app:context}
+
+The initial score of a paragraph is its TF-IDF similarity to the question plus a bonus if its title appears in the question. Two paragraphs are connected if one contains the title of the other or if both contain the same multi-word name. We run 20 iterations of Equation~\ref{eq:ppr} with $\alpha = 0.5$. TF-IDF ranking uses the same initial scores without propagation, so the two methods differ only in the use of the graph. The length budget is 3,500 characters on HotpotQA, as in the released code of AgentRouter, and 4,000 characters on ViMQA.
+
+\subsection{Answer scoring and adaptive stopping}
+\label{app:scoring}
+
+\paragraph{Features.}
+The candidate features comprise the share of votes; the number of votes per LLM and per prompting strategy; the lexical similarity to the other candidates; answer length and type; question type; the position of the answer in the context; and the lexical overlap between the question and the sentences surrounding the answer.
+
+\paragraph{Scorer.}
+The final score is a weighted sum of a softmax-based listwise ranker (0.45), LambdaRank (0.35) and a regression model (0.20), each normalized within a question. Results are averaged over three seeds. Compared with the regression model alone, the combination changes F1 by $-0.3$, $-0.5$ and $+0.3$ points on HotpotQA, NewsQA and ViMQA, none of which is significant, and significantly improves it by 0.9 points on ViQuAD.
+
+\paragraph{Adaptive stopping.}
+The stopping classifier is trained by backward induction, so that the value of a further call takes subsequent decisions into account. Candidates are scored with the regression model only. The order of the agents is fixed per dataset: on HotpotQA, the first call is made to the strongest LLM (gpt-oss-20b); on the other datasets, it is made to the fastest one (Qwen2.5-7B).
+
+\subsection{Prompts and generation}
+\label{app:prompts}
+
+All prompts (Table~\ref{tab:prompts}) request the shortest exact answer as a single JSON object. The responses of Qwen2.5-7B and Llama-3-8B are prefilled with \mbox{\texttt{\{\textquotedbl{}answer\textquotedbl{}:\ \textquotedbl{}}}, which prevents them from generating intermediate reasoning; gpt-oss-20b may produce a short reasoning trace before the answer. The sampling temperature is 0.3.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{@{}L{1.9cm}L{5.3cm}@{}}
+\toprule
+Strategy & English instruction (abridged) \\
+\midrule
+Direct & Given a question and its context, answer the question. \\
+\addlinespace
+Chain-of-thought & You are a multi-hop reasoning expert. Think step by step, then compress your answer. \\
+\addlinespace
+ReAct-Reflect & Simulate two roles: \textit{React} reasons and drafts an answer, \textit{Reflect} checks and corrects it. Output only Reflect's answer. \\
+\bottomrule
+\end{tabular}
+\caption{Prompting strategies of the reduced agent pool. The Vietnamese prompts are direct equivalents. \todo{TODO: full prompt texts}}
+\label{tab:prompts}
+\end{table}

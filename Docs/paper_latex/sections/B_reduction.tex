@@ -1,0 +1,84 @@
+\section{Reduction of AgentRouter}
+\label{app:reduction}
+
+This appendix provides the detailed results underlying Section~\ref{sec:reduction} (Table~\ref{tab:steps}). The full system uses four LLMs and six prompting strategies (direct, chain-of-thought, self-consistency, multi-agent debate, ReAct-Reflect and multi-agent summary). Each question requires 24 LLM calls for answering and 24 for graph construction. All systems in this comparison use our rule-based entities and the same context, which isolates the effect of the number of LLM calls and of the agent pool.
+
+\begin{table*}[t]
+\centering
+\small
+\begin{tabular}{@{}L{3.7cm}L{1.8cm}L{2.2cm}L{4.5cm}L{1.8cm}@{}}
+\toprule
+Reduction step & LLM calls & Evaluated with & Change in F1 (HotpotQA / NewsQA / ViMQA / ViQuAD) & Significant \\
+\midrule
+1. Scoring function instead of LLM calls for agent--entity edges & 48 $\to$ 24 & Weighted voting & $-0.24$ / $+0.53$ / $+0.79$ / $+0.74$ & None \\
+\addlinespace
+2. Removal of Mixtral-8x7B & 24 $\to$ 18 & Answer scoring & $+0.16$ / $+0.39$ / $-0.23$ / $-0.90$ & ViQuAD (decrease) \\
+\addlinespace
+3. Three instead of six strategies & 18 $\to$ 9 & Not evaluated separately & \todo{TODO} & -- \\
+\addlinespace
+Steps 1--3 combined & 48 $\to$ 9 & Weighted voting & $-0.10$ / $-0.50$ / $+1.10$ / $+0.24$ & None \\
+\midrule
+4. Answer scoring with adaptive stopping (test) & 9 $\to$ 1.1--2.3 & Against \#6 & $-0.33$ / $+0.02$ / $+0.77$ / $+2.87$ & ViQuAD (increase) \\
+\bottomrule
+\end{tabular}
+\caption{Stepwise reduction of the number of LLM calls. Steps 1--3 are evaluated on validation and step 4 on test.}
+\label{tab:steps}
+\end{table*}
+
+\paragraph{Confidence intervals.}
+For steps 1--3 combined, the intervals are $[-1.03; 0.81]$ on HotpotQA, $[-1.76; 0.77]$ on NewsQA, $[-0.11; 2.33]$ on ViMQA and $[-0.65; 1.11]$ on ViQuAD. A decrease of up to 1.8 points on NewsQA can therefore not be excluded.
+
+\paragraph{Comparability of the steps.}
+Step 1 compares two 24-agent systems that both include the correction of the edge-type order (80.36 / 63.43 / 79.63 / 71.35 with LLM calls and 80.12 / 63.96 / 80.41 / 72.09 without). The combined comparison uses the released code without this correction as the 48-call system (79.99 / 64.21 / 79.33 / 71.48). Step 2 was evaluated with answer scoring rather than with the router; with the regression model alone, the change on ViQuAD is $+0.16$ and not significant. \todo{TODO: evaluate 48 $\to$ 24 $\to$ 18 $\to$ 9 in a single run with the router; no additional LLM calls required}
+
+\begin{table*}[t]
+\centering
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & HotpotQA & NewsQA & ViMQA & ViQuAD \\
+\midrule
+\multicolumn{5}{@{}l}{\textit{Average F1 over six strategies}} \\
+Qwen2.5-7B & 72.1 & 63.8 & 66.3 & 70.3 \\
+Llama-3-8B & 70.1 & 60.4 & 57.4 & 70.4 \\
+gpt-oss-20b & 79.4 & 62.0 & 80.0 & 66.0 \\
+Mixtral-8x7B & 67.8 & 53.9 & 54.4 & 55.0 \\
+\midrule
+\multicolumn{5}{@{}l}{\textit{Identical answers (\% of questions)}} \\
+Same LLM, different strategies & 88 & 76 & 82 & 61 \\
+Different LLMs & 70 & 52 & 51 & 30 \\
+\midrule
+\multicolumn{5}{@{}l}{\textit{Oracle F1}} \\
+24 agents & 88.24 & 81.25 & 93.50 & 89.33 \\
+18 agents (without Mixtral-8x7B) & 87.73 & 79.65 & 91.87 & 86.25 \\
+9 agents & 86.56 & 77.81 & 91.06 & 84.65 \\
+\bottomrule
+\end{tabular}
+\caption{Analysis of the agent pool on validation data. ``Identical answers'' is the average share of questions on which a pair of agents returns the same string.}
+\label{tab:pool}
+\end{table*}
+
+\paragraph{Selection of LLMs and strategies.}
+
+Mixtral-8x7B was removed because it has the lowest average F1 on every dataset (Table~\ref{tab:pool}), and because some long prompts exceeded the context length available on our 24 GB GPU. The number of strategies was reduced because strategies that share an LLM frequently return the same answer. Among the retained LLMs, the average F1 of the six strategies differs by at most 3.6 points. We did not compare other subsets of three strategies.
+
+\paragraph{Inference time.}
+LLM calls differ considerably in cost. Table~\ref{tab:latency} reports the average latency on a single NVIDIA L4 GPU.
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}L{1.7cm}rrr@{}}
+\toprule
+Seconds per call & Qwen2.5-7B & Llama-3-8B & gpt-oss-20b \\
+\midrule
+English & 0.32 & 0.50 & 1.57 \\
+Vietnamese & 0.46 & 0.56 & 2.79 \\
+\bottomrule
+\end{tabular}
+\caption{Average latency per LLM call, measured on 50 questions per dataset.}
+\label{tab:latency}
+\end{table}
+
+Based on these measurements, we estimate a sequential latency of 0.8 to 2.4 seconds per question for adaptive stopping, compared with approximately 7 seconds (English) and 11 seconds (Vietnamese) for nine calls. These values are estimates and not end-to-end measurements.

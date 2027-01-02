@@ -1,0 +1,10 @@
+\section{Related Work}
+
+\paragraph{LLM ensembling and routing.}
+Ensembling methods combine the outputs of several LLMs after generation; LLM-Blender \citep{jiang2023llmblender}, for example, ranks candidate outputs pairwise and fuses the best ones. Routing methods instead select a model before generation in order to reduce cost: HybridLLM \citep{ding2024hybridllm} and RouteLLM \citep{ong2025routellm} learn to assign each query to either a small or a large model. Cascades such as FrugalGPT \citep{chen2024frugalgpt} query LLMs sequentially until an output is judged reliable. Our answer scoring belongs to the first group and our adaptive stopping to the last.
+
+\paragraph{Graph-based routing.}
+GraphRouter \citep{feng2025graphrouter} represents tasks, queries and LLMs as nodes of a heterogeneous graph and formulates model selection as edge prediction. The query is a single node, so the structure of its context is not modeled. AgentRouter \citep{zhang2026agentrouter} addresses this limitation by including the entities and relations of the context, and by routing among agents rather than LLMs alone. It is the system that we reproduce and analyze.
+
+\paragraph{Graph-based retrieval for multi-hop QA.}
+Graphs are also used to select evidence. GraphRAG \citep{edge2024graphrag} builds an entity graph over a corpus for query-focused summarization, and HippoRAG \citep{gutierrez2024hipporag} applies Personalized PageRank to a KG to retrieve evidence distributed across passages. Our context selection follows this line of work, but ranks only the paragraphs supplied with the question and requires no LLM calls.

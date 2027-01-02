@@ -1,0 +1,32 @@
+\section{Further Uses of Graph Information}
+\label{app:graph}
+
+\paragraph{Graph features for answer scoring (validation).}
+We extended the scorer with features of two-hop paths that connect the question to a candidate through the graph. The change in F1 was $+0.29$ $[-0.38; 0.99]$ on HotpotQA, $-0.74$ $[-1.32; -0.30]$ on NewsQA, $-0.02$ $[-0.44; 0.39]$ on ViMQA and $+0.25$ $[-0.15; 0.67]$ on ViQuAD. Since there was no significant improvement and one significant decrease, these features were not used on test.
+
+\paragraph{Routing over mixed datasets (test).}
+When the questions of ViMQA and ViQuAD are combined (2,799 questions), no single LLM is best on both datasets, so question-specific routing has a larger potential benefit. We compare several sources of information for selecting the first agent (Table~\ref{tab:mixed}).
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{@{}L{2.6cm}rL{2.7cm}@{}}
+\toprule
+Information used to select the first agent & F1 & Difference from always selecting gpt-oss-20b \\
+\midrule
+None (always gpt-oss-20b) & 72.03 & -- \\
+\addlinespace
+Question text & 73.21 & $+1.17$ $[0.24; 2.08]$ \\
+\addlinespace
+Graph structure & 71.97 & $-0.06$ $[-0.48; 0.38]$ \\
+\addlinespace
+Question text and graph structure & 73.30 & $+1.27$ $[0.46; 2.08]$ \\
+\midrule
+Context format only (control) & 73.87 & $+1.84$ $[1.08; 2.58]$ \\
+\bottomrule
+\end{tabular}
+\caption{Selection of the first agent on the combined Vietnamese test sets.}
+\label{tab:mixed}
+\end{table}
+
+The question text yields a significant improvement, and adding the graph structure to it has no significant effect ($+0.09$ $[-0.50; 0.69]$). The control condition shows that the format of the context alone reveals the source dataset of a question. Part of the improvement may therefore result from identifying the dataset rather than from question-specific routing.

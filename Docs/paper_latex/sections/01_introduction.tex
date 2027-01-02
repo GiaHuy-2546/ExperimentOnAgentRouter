@@ -1,0 +1,16 @@
+\section{Introduction}
+
+LLMs and prompting strategies exhibit complementary strengths: no single configuration performs best across all QA datasets. Multi-agent QA exploits this complementarity by querying several \emph{agents}, each defined by an LLM and a prompting strategy, and aggregating their answers. The central problem is to estimate, for each question, how much each agent should be trusted.
+
+AgentRouter \citep{zhang2026agentrouter} addresses this problem with a KG. Each question and its context are converted into a heterogeneous graph that connects the question, the entities in the context and the agents. A GNN then propagates information over this graph and predicts a distribution over agents, which serves as the weights of a vote over their answers. The underlying assumption is that the relational structure of the context indicates which agents are suited to a question. The authors report that AgentRouter outperforms both the best single agent and existing routing methods on four English benchmarks.
+
+Three aspects of this approach remain open. First, its cost is high: 24 agents each require one LLM call to answer and another to construct the graph, for a total of 48 calls per question. The authors identify the cost--performance trade-off as a limitation and evaluate on 100 test questions per dataset. Second, the reported ablations vary the number of selected agents and the GNN hyperparameters, but do not remove the KG, so its contribution is unknown. Third, the components surrounding the router are fixed: long contexts are truncated, and the vote does not consider the content of the answers.
+
+This project reproduces AgentRouter and analyzes these three aspects. Our contributions are as follows:
+
+\begin{itemize}
+  \item \textbf{Reproduction and reduction.} We reproduce AgentRouter on four datasets in English and Vietnamese, identify which parts of the system are redundant, and reduce it from 48 to nine LLM calls per question with no significant change in F1.
+  \item \textbf{Analysis of the KG.} We evaluate the reduced system on 6,699 test questions and isolate the contribution of the KG by removing it from the router.
+  \item \textbf{Extensions.} We replace truncation with graph-based context selection, and weighted voting with supervised answer scoring combined with adaptive stopping.
+  \item \textbf{Error analysis.} We characterize the remaining errors by their source and examine representative cases in both languages.
+\end{itemize}

@@ -1,0 +1,119 @@
+\section{Method}
+
+AgentRouter answers a question in three stages: each agent in the pool answers independently, a router assigns a weight to each agent, and the weighted answers are aggregated into a single prediction. The original pool contains 24 agents, obtained by combining four LLMs with six prompting strategies; our reduced system uses nine agents, obtained from three LLMs and three strategies. Section~\ref{sec:routing} describes the routing stage of AgentRouter, which we retain. Section~\ref{sec:aggregation} describes aggregation, both the original weighted voting and our alternative. Section~\ref{sec:modifications} presents our remaining modifications, which concern the cost of the system and the context given to the agents.
+
+\subsection{Knowledge-Graph-Guided Routing}
+\label{sec:routing}
+
+\paragraph{Graph construction.}
+AgentRouter converts each pair ($q$, $C$) into a heterogeneous graph $G = (V, E)$ with four types of nodes: a question node, agent nodes, entity nodes and relation nodes. Entity nodes correspond to the named entities, temporal expressions and numbers extracted from $C$. Relations between entities are obtained by dependency parsing. Since relation labels are open-ended, each relation is represented as a node rather than as an edge type: a triple ($h$, $r$, $t$) becomes the path $h$ $\to$ $r$ $\to$ $t$. Relation semantics thus take part in message passing while the number of edge types remains small.
+
+The nodes are connected by four types of edges:
+
+\begin{itemize}
+  \item \textbf{Question--entity} edges connect the question to the entities that it mentions.
+  \item \textbf{Entity--relation--entity} edges encode the extracted triples.
+  \item \textbf{Agent--entity} edges connect each agent to the entities that it considers relevant. They are obtained by prompting every agent to select entities from the context, which requires one additional LLM call per agent.
+  \item \textbf{Question--agent} edges are trainable and carry the routing decision.
+\end{itemize}
+
+The first three types are fixed after construction and represent the context from the perspective of the question and of each agent. Nodes are initialized with embeddings of their textual content.
+
+\paragraph{RouterGNN.}
+The router is a heterogeneous GNN with type-specific parameters. At layer $\ell$, node $v$ of type $\tau(v)$ aggregates the messages of its neighbors separately for each edge type $\phi$:
+\begin{equation}
+\label{eq:gnn}
+\begin{aligned}
+& h_v^{(\ell)} = \mathrm{UPDATE}_{\tau(v)}\Big(h_v^{(\ell-1)},\\
+& \quad \big\{\mathrm{AGG}_{\phi}\big(W_{\phi}^{(\ell)} h_u^{(\ell-1)} : u \in \mathcal{N}_{\phi}(v)\big)\big\}_{\phi}\Big)
+\end{aligned}
+\end{equation}
+
+After $L$ layers, the question representation $h_q$ encodes contextual and relational evidence, and the agent representation $h_a$ encodes the suitability of agent $a$ for this question. Their interaction yields a distribution over agents:
+\begin{equation}
+\label{eq:policy}
+p(a \mid q, G) = \mathrm{softmax}_{a \in \mathcal{A}}\; \mathrm{MLP}(h_q \odot h_a)
+\end{equation}
+
+\paragraph{Training objective.}
+Supervision is derived from the empirical performance of the agents. For each training question, all agents are executed and their F1 scores are converted into a soft target distribution with temperature $\tau$; the router is trained to minimize the Kullback--Leibler divergence from this target:
+\begin{equation}
+\label{eq:loss}
+\begin{aligned}
+p^{*}(a \mid q) &= \mathrm{softmax}_{a \in \mathcal{A}}\big(\mathrm{F1}(y_a, y^{*})/\tau\big),\\
+\mathcal{L} &= \mathrm{KL}\big(p^{*} \,\|\, p\big)
+\end{aligned}
+\end{equation}
+
+Unlike a one-hot label, the soft target preserves the relative performance of all agents, so the router learns how to combine agents rather than only which one is best.
+
+\subsection{Answer Aggregation}
+\label{sec:aggregation}
+
+\paragraph{Weighted voting (AgentRouter).}
+AgentRouter groups identical answers and returns the one with the largest total weight:
+\begin{equation}
+\label{eq:voting}
+\hat{y} = \arg\max_{y} \sum_{a \in \mathcal{A}:\, y_a = y} p(a \mid q, G)
+\end{equation}
+
+The decision depends only on the agent weights and on exact agreement between agents. The content of the answers is not considered, so an incorrect or incomplete answer is returned whenever it is supported by agents with sufficient weight.
+
+\paragraph{Answer scoring (ours).}
+We propose to rank the candidate answers instead of the agents. Let $\mathcal{Y}$ be the set of distinct candidates. A supervised scorer $g$ assigns a score to each candidate, and the highest-scoring one is returned:
+\begin{equation}
+\label{eq:scoring}
+\hat{y} = \arg\max_{y \in \mathcal{Y}} g(y;\, q, C, \{y_a\})
+\end{equation}
+
+The features of $g$ describe four aspects of a candidate: its support (the share of agents, LLMs and strategies that produced it), its similarity to the other candidates, its form (length and answer type), and its grounding (its position in the context and the overlap between the question and the surrounding sentences). The scorer combines a listwise ranker, a LambdaRank model and a regression model, all trained on the F1 of each candidate. It replaces the router as well as the vote: neither the KG nor the agent weights are used.
+
+\paragraph{Adaptive stopping (ours).}
+Weighted voting requires the answers of all agents. Answer scoring is defined for any subset of candidates, which allows the agents to be called sequentially. After each answer, a classifier estimates whether the expected improvement in F1 from one further call exceeds a fixed cost per call; if not, the best candidate so far is returned. The classifier is trained by backward induction, from the last permitted call to the first.
+
+\subsection{Modifications to Cost and Context}
+\label{sec:modifications}
+
+The modifications in this section apply to the stages that precede aggregation. They are specific to our system and are not part of AgentRouter.
+
+\paragraph{Graph construction without LLM calls.}
+In AgentRouter, half of the LLM calls serve only to create agent--entity edges. We replace these calls with a scoring function over structural features of each entity: whether the question mentions it, its distance in the graph from the entities mentioned in the question, its degree, and its frequency. The feature weights depend on the prompting strategy, so that agents with different strategies are still connected to different entities. We also replace the English NER and dependency parser with language-independent extraction rules, so that the same procedure applies to English and Vietnamese.
+
+\paragraph{Reduced agent pool.}
+We reduce the pool from 24 to nine agents by removing one LLM and three prompting strategies. Together with the previous modification, this lowers the cost from 48 to nine LLM calls per question. The selection criteria and the effect of each step are analyzed in Section~\ref{sec:reduction}.
+
+\paragraph{Context selection.}
+The released implementation of AgentRouter shortens a long context by removing its middle part. This is independent of the question and may discard supporting evidence, in particular for multi-hop questions, whose evidence is distributed over several paragraphs. We instead rank the paragraphs by relevance and keep the highest-ranked ones within the same budget. Let $s$ be the vector of initial paragraph scores, computed from the TF-IDF similarity to the question with a bonus for paragraphs whose title appears in it. We construct a paragraph graph in which two paragraphs are connected if one mentions the title of the other or if they share a multi-word name, and propagate the scores with Personalized PageRank:
+\begin{equation}
+\label{eq:ppr}
+r^{(t+1)} = (1-\alpha)\, s + \alpha\, P^{\top} r^{(t)}
+\end{equation}
+where $P$ is the row-normalized adjacency matrix and $\alpha$ controls the strength of propagation. A paragraph with low lexical similarity to the question can thus be selected if it is connected to a relevant paragraph, as is typical of the second hop in multi-hop questions. This paragraph graph is distinct from the KG of the router: the former determines the input of the agents, the latter their weights in the aggregation.
+
+Table~\ref{tab:components} summarizes the relation between the two systems.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{@{}L{1.7cm}L{2.5cm}L{2.6cm}@{}}
+\toprule
+Component & AgentRouter & Our system \\
+\midrule
+Context & Truncation of the middle part & Graph-based paragraph ranking \\
+\addlinespace
+Agent pool & 24 agents (4 LLMs $\times$ 6 strategies) & 9 agents (3 LLMs $\times$ 3 strategies) \\
+\addlinespace
+Entities and relations & NER and dependency parsing & Language-independent rules \\
+\addlinespace
+Agent--entity edges & One LLM call per agent & Scoring function, no LLM calls \\
+\addlinespace
+Router and training & RouterGNN, KL with soft targets & Same \\
+\addlinespace
+Aggregation & Weighted voting & Weighted voting, or answer scoring with adaptive stopping \\
+\addlinespace
+LLM calls per question & 48 & At most 9 \\
+\bottomrule
+\end{tabular}
+\caption{Components inherited from AgentRouter and modified in our system. Our implementation extends the code released with AgentRouter.}
+\label{tab:components}
+\end{table}

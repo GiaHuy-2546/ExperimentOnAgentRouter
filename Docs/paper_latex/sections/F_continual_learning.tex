@@ -1,0 +1,89 @@
+\section{Continual Learning}
+\label{app:continual}
+
+\paragraph{Motivation.}
+The router analyzed in the main paper is trained once on a fixed agent pool. In deployment, the question distribution may shift, new LLMs may be added, and existing LLMs may fail. We investigate whether the reliability of the agents can be estimated online, without retraining and without reference answers, and whether a KG supports this estimation.
+
+\paragraph{Method.}
+For each agent $a$ and each question type $j$, a memory maintains the parameters of a Beta distribution, $\alpha_{a,j}$ for successes and $\beta_{a,j}$ for failures. After an answer with feedback $r \in [0, 1]$, earlier evidence is discounted and the new observation is added:
+\begin{equation}
+\label{eq:memory}
+\begin{aligned}
+\alpha_{a,j} &\leftarrow \lambda\,\alpha_{a,j} + w_j\, r,\\
+\beta_{a,j} &\leftarrow \lambda\,\beta_{a,j} + w_j\,(1 - r),\\
+\lambda &= 0.95
+\end{aligned}
+\end{equation}
+where $w_j$ is the degree to which the question belongs to type $j$. The next question is assigned to the agent with the highest upper confidence bound on its estimated success rate, which balances exploitation and exploration. The memory is initialized with validation results; a newly added model is initialized with 20 validation questions.
+
+\paragraph{Question types.}
+We compare four definitions of the question types, two of which use the KG:
+
+\begin{itemize}
+  \item \emph{Global:} a single type for all questions.
+  \item \emph{Lexical:} types based on question words, such as person, location, quantity or comparison.
+  \item \emph{Graph:} types based on the structure of the KG, such as the number of hops to the evidence or the number of entities.
+  \item \emph{Combined:} lexical and graph types.
+\end{itemize}
+
+\paragraph{Baselines.}
+The \emph{fixed} baseline uses a static ranking of the agents and proceeds to the next agent if an agent returns no answer. LinUCB \citep{li2010linucb} is a contextual bandit that uses features of the question text.
+
+\paragraph{Feedback.}
+The feedback does not use reference answers. It combines the agreement of an answer with the answers of other agents and its occurrence in the context. For a random 10\% of the questions, up to two additional agents are called and their answers are compared. For the remaining questions, our simulation computes the agreement from the stored answers of \emph{all} agents, including agents that were not called. The results therefore represent a setting in which the answers of all agents are available as feedback, and we do not report a reduction in the number of calls. \todo{TODO: repeat with feedback from called agents only; no additional LLM calls required}
+
+\paragraph{Scenarios.}
+All scenarios use test questions, direct prompting and five random orders:
+
+\begin{enumerate}
+  \item \emph{Shift between Vietnamese datasets:} ViMQA followed by ViQuAD.
+  \item \emph{Shift between English datasets:} HotpotQA followed by NewsQA.
+  \item \emph{New models:} gpt-oss-20b and Qwen3.5-9B become available after one third of a mixed HotpotQA and ViMQA stream.
+  \item \emph{Silent degradation:} on the same mixed stream, gpt-oss-20b returns answers to unrelated questions from the midpoint onwards.
+  \item \emph{Observable failure:} on the same mixed stream, gpt-oss-20b returns no answer from the midpoint onwards.
+\end{enumerate}
+
+\begin{table*}[t]
+\centering
+\small
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Scenario & Fixed & Global & LinUCB & Graph & Lexical & Combined \\
+\midrule
+1. Vietnamese shift & 71.96 & 72.19 & 67.97 & 71.73 & 72.31 & \textbf{72.41} \\
+2. English shift & \textbf{68.69} & 65.98 & 65.09 & 67.05 & 67.63 & 66.91 \\
+3. New models & 65.64 & \textbf{70.53} & 67.84 & 70.13 & 70.41 & 69.82 \\
+4. Silent degradation & 38.13 & 66.63 & 55.31 & 67.48 & \textbf{68.18} & 68.01 \\
+5. Observable failure & \textbf{70.16} & 67.17 & 65.09 & 67.65 & 68.37 & 67.82 \\
+\bottomrule
+\end{tabular}
+\caption{F1 over the complete stream, averaged over five random orders.}
+\label{tab:stream}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+Scenario & Combined $-$ fixed & Combined $-$ global & Combined $-$ lexical \\
+\midrule
+1. Vietnamese shift & $+0.45$ $[0.06; 0.84]$ & $+0.22$ $[-0.09; 0.53]$ & $+0.10$ $[-0.20; 0.42]$ \\
+2. English shift & $-1.78$ $[-2.08; -1.47]$ & $+0.93$ $[0.56; 1.28]$ & $-0.72$ $[-1.04; -0.40]$ \\
+3. New models & $+4.18$ $[3.68; 4.68]$ & $-0.71$ $[-1.09; -0.35]$ & $-0.60$ $[-0.98; -0.22]$ \\
+4. Silent degradation & $+29.88$ $[29.21; 30.51]$ & $+1.38$ $[1.00; 1.74]$ & $-0.17$ $[-0.54; 0.17]$ \\
+5. Observable failure & $-2.34$ $[-2.69; -2.00]$ & $+0.65$ $[0.32; 0.98]$ & $-0.55$ $[-0.91; -0.19]$ \\
+\bottomrule
+\end{tabular}
+\caption{Differences in F1 with 95\% confidence intervals.}
+\label{tab:stream_ci}
+\end{table*}
+
+\paragraph{Conditions under which adaptation is beneficial.}
+Adaptation yields the largest improvements when the static ranking cannot account for the change, namely under silent degradation and when new models are added (Tables~\ref{tab:stream} and~\ref{tab:stream_ci}). If a failure is observable, proceeding to the next agent in the static ranking is more effective. The static ranking is also superior under the shift between the English datasets. In these cases, the cost of exploration, which assigns some questions to weaker agents, exceeds its benefit.
+
+\paragraph{Contribution of the KG.}
+The combined memory significantly outperforms the global memory in three of the five scenarios, which indicates that distinguishing question types is useful. However, lexical types are equally or more effective: the combined memory never significantly outperforms the lexical one and is significantly worse in three scenarios. This agrees with the main paper, in which the KG did not provide a significant benefit for routing.
+
+\paragraph{Future extensions.}
+Future work should restrict the feedback to the agents that were called, evaluate actual changes of model versions instead of simulated ones, and integrate the memory with answer scoring, which is currently trained once.

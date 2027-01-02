@@ -1,0 +1,17 @@
+\section{Problem Description}
+
+\paragraph{Task.}
+Let $q$ be a question and $C$ its context, consisting of one or more paragraphs in English or Vietnamese. Let $\mathcal{A}$ be a pool of agents, where each agent $a$ combines an LLM with a prompting strategy and produces a candidate answer $y_a$. Given $q$, $C$ and the candidates $\{y_a\}_{a \in \mathcal{A}}$, the system outputs a single short answer $\hat{y}$: a text span, a number, or a yes/no label. The objective is to maximize the agreement between $\hat{y}$ and the reference answer $y^{*}$ while limiting the number of LLM calls.
+
+\paragraph{Scope.}
+We consider QA with a given context, including both multi-hop questions, which require combining evidence from several paragraphs, and single-hop questions, which can be answered from one passage. Retrieval from an external corpus and fine-tuning of the LLMs are outside the scope of this work.
+
+\paragraph{Example.}
+Figure~\ref{fig:overview} shows a multi-hop question from HotpotQA. \emph{Input:} the question ``How many exhibition games has the basketball team with which Louis Dunbar played, played?'' and ten paragraphs. The first supporting paragraph states that Dunbar played for the Harlem Globetrotters, and the second reports the number of exhibition games played by this team. \emph{Output:} ``more than 26,000''.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/overview.pdf}
+\caption{Overview of AgentRouter (blue) and our modifications (orange) on a HotpotQA test question. The context consists of ten paragraphs; the two supporting paragraphs are shown in green. Truncation and graph-based ranking are alternatives. Our system passes the selected context to both the agent pool and the KG; in AgentRouter, the agents receive the truncated context, whereas the KG is built from the full context. In the KG, solid lines denote question--entity, entity--relation and agent--entity edges, and dashed lines denote the question--agent edges predicted by RouterGNN. The graph is schematic; the weights, votes and outputs are those of the nine-agent system. Weighted voting combines the answers with the agent weights, whereas answer scoring rates the content of the answers and does not use the weights.}
+\label{fig:overview}
+\end{figure*}

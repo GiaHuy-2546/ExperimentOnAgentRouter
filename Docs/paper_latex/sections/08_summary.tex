@@ -1,0 +1,3 @@
+\section{Summary of the Proposed Method}
+
+Relative to AgentRouter, we propose a more efficient pipeline with three modifications: (1) when the context exceeds the length budget, its paragraphs are ranked with Personalized PageRank over a paragraph graph instead of being truncated; (2) weighted voting is replaced with a supervised scorer that ranks the candidate answers; and (3) agents are called sequentially, up to three, until the expected improvement no longer exceeds the cost of a further call. On test, this pipeline requires 1.1 to 2.3 LLM calls per question, compared with 48 for AgentRouter and nine for its reduced version. It significantly outperforms the reduced version on ViQuAD and shows no significant difference on the other datasets.

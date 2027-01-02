@@ -1,0 +1,48 @@
+\documentclass[11pt]{article}
+% review = anonymous submission; preprint = named draft; final = camera-ready.
+\usepackage[review]{acl}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T5,T1]{fontenc} % T5 is needed for the Vietnamese examples
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\IfFileExists{inconsolata.sty}{\usepackage{inconsolata}}{}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{amsmath}
+\newcommand{\todo}[1]{\textit{[#1]}}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+% Vietnamese text: Times does not include the T5 encoding, TeX Gyre Termes (a Times clone) does.
+\DeclareRobustCommand{\vi}[1]{{\fontencoding{T5}\fontfamily{qtm}\selectfont #1}}
+
+\title{Knowledge-Graph-Guided Agent Routing for Collaborative Question Answering: A Reproduction and Analysis of AgentRouter}
+\author{First Author \and Second Author \and Third Author \\ University / Institution}
+
+\begin{document}
+\maketitle
+\input{sections/00_abstract}
+\input{sections/01_introduction}
+\input{sections/02_problem_description}
+\input{sections/03_related_work}
+\input{sections/04_method}
+\input{sections/05_experimental_setup}
+\input{sections/06_results}
+\input{sections/07_conclusion}
+\input{sections/08_summary}
+\input{sections/09_resources}
+
+\bibliography{references}
+
+% References still missing from the draft
+\noindent \todo{TODO: Qwen2.5, Llama 3, gpt-oss, Qwen3.5, Mixtral; LambdaRank and LightGBM; prompting strategies; vLLM; Personalized PageRank}
+
+\appendix
+\input{sections/A_implementation}
+\input{sections/B_reduction}
+\input{sections/C_context_selection}
+\input{sections/D_test_results}
+\input{sections/E_graph_information}
+\input{sections/F_continual_learning}
+\input{sections/G_error_analysis}
+\end{document}

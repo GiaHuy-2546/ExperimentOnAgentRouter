@@ -1,0 +1,38 @@
+\section{Experimental Setup}
+
+\paragraph{Datasets.}
+We evaluate on two multi-hop and two single-hop datasets, one of each type per language (Table~\ref{tab:datasets}). HotpotQA \citep{yang2018hotpotqa} and ViMQA \citep{le2022vimqa} are multi-hop datasets in which each question is paired with several paragraphs, including distractors. NewsQA \citep{trischler2017newsqa} and ViQuAD \citep{nguyen2020viquad} are machine reading comprehension datasets in which each question refers to a single passage. HotpotQA and NewsQA are also used in the original evaluation of AgentRouter; the two Vietnamese datasets extend it to a second language. We draw our own validation and test samples, with no overlap in questions or passages between the two.
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lllrr@{}}
+\toprule
+Dataset & Language & Type & Validation & Test \\
+\midrule
+HotpotQA & English & Multi-hop & 700 & 2,400 \\
+NewsQA & English & Single-hop & 510 & 1,500 \\
+ViMQA & Vietnamese & Multi-hop & 698 & 1,650 \\
+ViQuAD & Vietnamese & Single-hop & 700 & 1,149 \\
+\bottomrule
+\end{tabular}
+\caption{Dataset statistics.}
+\label{tab:datasets}
+\end{table}
+
+\paragraph{Motivation for reducing AgentRouter.}
+Evaluating the full system on our test set would require 48 $\times$ 6,699 = 321,552 LLM calls. The original study limits its test sets to 100 questions per dataset to keep the evaluation cost manageable, but samples of this size provide low statistical power for differences of a few F1 points, which is the magnitude of the gains reported for routing. We therefore adopt a two-step protocol. First, we evaluate the full 48-call system with five-fold cross-validation on 2,608 validation questions (510 to 700 per dataset), reduce it step by step, and test whether the reduced versions differ from it. Second, we evaluate the nine-call version on a separate test set of 6,699 questions, which requires 60,291 LLM calls, 81\% fewer than the full system. The reduction thus makes it possible to analyze the router and the KG on test sets that are 11 to 24 times larger than those of the original study.
+
+\paragraph{Systems.}
+The full reproduction of AgentRouter uses the four LLMs of the original paper, Qwen2.5-7B, Llama-3-8B, Mixtral-8x7B and gpt-oss-20b, with its six prompting strategies. The reduced system uses Qwen2.5-7B, Llama-3-8B and gpt-oss-20b with three strategies. On test, we compare the following systems:
+
+\begin{itemize}
+  \item \textbf{Single agent (\#1--\#4).} The agent with the highest validation F1: gpt-oss-20b on HotpotQA and ViMQA, and Qwen2.5-7B on NewsQA and ViQuAD. On the multi-hop datasets, it is evaluated with four types of context: truncation as in AgentRouter, the full context, TF-IDF ranking, and graph-based ranking. All types except the full context share the same length budget.
+  \item \textbf{AgentRouter with and without the KG (\#5, \#6).} \#6 is the reduced AgentRouter. \#5 is an ablation in which all entity and relation nodes are removed while the architecture, training procedure and candidate answers are unchanged. Because the released implementation initializes the question node identically for all questions, this ablation assigns each agent a constant weight per dataset. The difference between \#6 and \#5 therefore measures the contribution of question-specific information from the KG.
+  \item \textbf{Answer scoring (\#7, \#8).} \#7 applies the scorer to the same nine candidates as \#5 and \#6. \#8 adds adaptive stopping with at most three calls and a cost of 0.5 F1 points per call.
+  \item \textbf{Reference model.} Qwen3.5-9B, a more recent LLM, is queried once per question.
+\end{itemize}
+
+\paragraph{Evaluation.}
+All models are trained and all hyperparameters are selected on validation data. We report token-level F1 as the primary metric and exact match in Appendix~\ref{app:results}. We compute 95\% confidence intervals with a paired bootstrap over passage groups (4,000 resamples) and call a difference \emph{significant} if its interval excludes zero. Intervals are given in brackets.

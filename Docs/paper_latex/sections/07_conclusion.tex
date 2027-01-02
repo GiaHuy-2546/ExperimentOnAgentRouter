@@ -1,0 +1,15 @@
+\section{Conclusion and Future Work}
+
+We reproduced AgentRouter on English and Vietnamese QA and analyzed the contribution of its components. Most of its cost can be removed: a nine-call version shows no significant difference from the 48-call system on validation data. On 6,699 test questions, learned agent weights yield small but significant improvements over the best single agent on three of four datasets, but we find no reliable evidence that these improvements are due to the KG. The components surrounding the router have a larger effect. Context selection has the largest influence on multi-hop questions, where a paragraph graph is beneficial under a length constraint, and supervised answer scoring recovers part of the performance lost by weighted voting.
+
+\paragraph{Limitations.}
+Our KG is constructed with extraction rules and simple node features, and our conclusions about the KG are limited to this setting. The multi-agent systems were not evaluated with the full context. Finally, token-level F1 rewards lexical agreement with the reference and may underestimate correct answers with a different wording.
+
+\paragraph{Future work.}\leavevmode
+
+\begin{itemize}
+  \item \textbf{Continual learning.} The router and the scorer are trained once, whereas deployed systems face model failures, new models and shifts in the question distribution. In a preliminary simulation (Appendix~\ref{app:continual}), a memory that continually updates the estimated reliability of each agent obtains an F1 of 68.0 after one LLM silently degrades, compared with 38.1 for a fixed ranking. The fixed ranking remains better under a shift between the English datasets, and KG-based question types provide no significant advantage over lexical ones. The conditions under which adaptation is beneficial, and whether a KG can support it, remain open questions.
+  \item \textbf{Question-aware routing.} The question node should encode the content of the question, as intended in the original design, before the contribution of the KG is re-evaluated.
+  \item \textbf{Agents with partial evidence.} All agents currently receive the same context. If each agent had access to different documents, the KG could indicate which agent holds the relevant evidence.
+  \item \textbf{Stronger candidates.} Since most errors contain no correct candidate, improving the agents and their context is likely to be more effective than refining the router.
+\end{itemize}
