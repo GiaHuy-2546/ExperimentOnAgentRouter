@@ -1,0 +1,327 @@
+{
+  "meta": {
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "price": 0.005,
+    "smoke": false
+  },
+  "tasks": {
+    "hotpotqa": {
+      "n": 2400,
+      "order": [
+        "BACKBONE::gpt_oss_20b::AGENT::cot",
+        "BACKBONE::qwen2p5_7b::AGENT::cot",
+        "BACKBONE::llama3_8b::AGENT::react_reflect"
+      ],
+      "best_single_agent": "BACKBONE::gpt_oss_20b::AGENT::cot",
+      "calls": 1.07375,
+      "calls_share": {
+        "1": 0.9445833333333333,
+        "2": 0.037083333333333336,
+        "3": 0.018333333333333333
+      },
+      "f1": {
+        "all": {
+          "single": 74.46,
+          "selector": 75.41,
+          "early_stop": 74.92,
+          "always_3": 75.11,
+          "router": 75.25
+        }
+      },
+      "diff_95ci": {
+        "all": {
+          "early_stop_minus_single": [
+            0.46,
+            0.15,
+            0.78
+          ],
+          "early_stop_minus_router": [
+            -0.33,
+            -0.91,
+            0.27
+          ],
+          "early_stop_minus_always_3": [
+            -0.19,
+            -0.53,
+            0.16
+          ],
+          "early_stop_minus_selector": [
+            -0.5,
+            -1.1,
+            0.11
+          ],
+          "selector_minus_single": [
+            0.95,
+            0.27,
+            1.6
+          ],
+          "selector_minus_router": [
+            0.17,
+            -0.42,
+            0.78
+          ]
+        }
+      },
+      "ceiling_9": 82.6
+    },
+    "newsqa": {
+      "n": 1500,
+      "order": [
+        "BACKBONE::qwen2p5_7b::AGENT::raw",
+        "BACKBONE::llama3_8b::AGENT::raw",
+        "BACKBONE::gpt_oss_20b::AGENT::raw"
+      ],
+      "best_single_agent": "BACKBONE::qwen2p5_7b::AGENT::cot",
+      "calls": 1.6108888888888888,
+      "calls_share": {
+        "1": 0.5788888888888889,
+        "2": 0.23133333333333334,
+        "3": 0.18977777777777777
+      },
+      "f1": {
+        "all": {
+          "single": 59.48,
+          "selector": 63.28,
+          "early_stop": 61.43,
+          "always_3": 63.36,
+          "router": 61.41
+        }
+      },
+      "diff_95ci": {
+        "all": {
+          "early_stop_minus_single": [
+            1.95,
+            1.03,
+            2.95
+          ],
+          "early_stop_minus_router": [
+            0.02,
+            -0.96,
+            1.09
+          ],
+          "early_stop_minus_always_3": [
+            -1.92,
+            -2.91,
+            -0.94
+          ],
+          "early_stop_minus_selector": [
+            -1.85,
+            -2.99,
+            -0.65
+          ],
+          "selector_minus_single": [
+            3.8,
+            2.47,
+            5.14
+          ],
+          "selector_minus_router": [
+            1.87,
+            0.54,
+            3.23
+          ]
+        }
+      },
+      "ceiling_9": 74.97
+    },
+    "vimqa": {
+      "n": 1650,
+      "order": [
+        "BACKBONE::qwen2p5_7b::AGENT::raw",
+        "BACKBONE::llama3_8b::AGENT::raw",
+        "BACKBONE::gpt_oss_20b::AGENT::react_reflect"
+      ],
+      "best_single_agent": "BACKBONE::gpt_oss_20b::AGENT::react_reflect",
+      "calls": 2.2933333333333334,
+      "calls_share": {
+        "1": 0.27151515151515154,
+        "2": 0.16363636363636364,
+        "3": 0.5648484848484848
+      },
+      "f1": {
+        "all": {
+          "single": 75.03,
+          "selector": 78.65,
+          "early_stop": 76.67,
+          "always_3": 77.38,
+          "router": 75.9
+        },
+        "yes_no": {
+          "single": 90.37,
+          "selector": 92.93,
+          "early_stop": 90.24,
+          "always_3": 90.37,
+          "router": 89.78
+        },
+        "not_yes_no": {
+          "single": 68.19,
+          "selector": 72.28,
+          "early_stop": 70.62,
+          "always_3": 71.58,
+          "router": 69.71
+        }
+      },
+      "diff_95ci": {
+        "all": {
+          "early_stop_minus_single": [
+            1.64,
+            0.53,
+            2.75
+          ],
+          "early_stop_minus_router": [
+            0.77,
+            -0.35,
+            1.85
+          ],
+          "early_stop_minus_always_3": [
+            -0.71,
+            -1.39,
+            -0.01
+          ],
+          "early_stop_minus_selector": [
+            -1.97,
+            -2.9,
+            -1.06
+          ],
+          "selector_minus_single": [
+            3.62,
+            2.59,
+            4.67
+          ],
+          "selector_minus_router": [
+            2.75,
+            1.76,
+            3.71
+          ]
+        },
+        "yes_no": {
+          "early_stop_minus_single": [
+            -0.13,
+            -1.51,
+            1.24
+          ],
+          "early_stop_minus_router": [
+            0.46,
+            -1.18,
+            2.03
+          ],
+          "early_stop_minus_always_3": [
+            -0.13,
+            -1.11,
+            0.85
+          ],
+          "early_stop_minus_selector": [
+            -2.69,
+            -4.26,
+            -1.24
+          ],
+          "selector_minus_single": [
+            2.55,
+            0.98,
+            4.13
+          ],
+          "selector_minus_router": [
+            3.14,
+            1.38,
+            4.91
+          ]
+        },
+        "not_yes_no": {
+          "early_stop_minus_single": [
+            2.43,
+            0.96,
+            3.96
+          ],
+          "early_stop_minus_router": [
+            0.91,
+            -0.49,
+            2.35
+          ],
+          "early_stop_minus_always_3": [
+            -0.96,
+            -1.9,
+            -0.07
+          ],
+          "early_stop_minus_selector": [
+            -1.66,
+            -2.81,
+            -0.53
+          ],
+          "selector_minus_single": [
+            4.09,
+            2.8,
+            5.44
+          ],
+          "selector_minus_router": [
+            2.57,
+            1.42,
+            3.77
+          ]
+        }
+      },
+      "ceiling_9": 87.22
+    },
+    "viquad": {
+      "n": 1149,
+      "order": [
+        "BACKBONE::qwen2p5_7b::AGENT::raw",
+        "BACKBONE::llama3_8b::AGENT::raw",
+        "BACKBONE::gpt_oss_20b::AGENT::raw"
+      ],
+      "best_single_agent": "BACKBONE::qwen2p5_7b::AGENT::raw",
+      "calls": 2.1082100377139543,
+      "calls_share": {
+        "1": 0.10762982303452277,
+        "2": 0.6765303162170003,
+        "3": 0.21583986074847694
+      },
+      "f1": {
+        "all": {
+          "single": 71.79,
+          "selector": 77.78,
+          "early_stop": 75.66,
+          "always_3": 76.19,
+          "router": 72.79
+        }
+      },
+      "diff_95ci": {
+        "all": {
+          "early_stop_minus_single": [
+            3.87,
+            2.83,
+            5.06
+          ],
+          "early_stop_minus_router": [
+            2.87,
+            1.74,
+            4.04
+          ],
+          "early_stop_minus_always_3": [
+            -0.53,
+            -1.05,
+            -0.0
+          ],
+          "early_stop_minus_selector": [
+            -2.12,
+            -3.01,
+            -1.24
+          ],
+          "selector_minus_single": [
+            5.99,
+            4.66,
+            7.38
+          ],
+          "selector_minus_router": [
+            4.99,
+            3.79,
+            6.23
+          ]
+        }
+      },
+      "ceiling_9": 86.08
+    }
+  }
+}

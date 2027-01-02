@@ -194,6 +194,10 @@ PAPER_MODELS: Dict[str, Dict[str, Any]] = {
 STRAT_BY_SID = {s["sid"]: s for s in STRATEGY_TEMPLATES}
 
 
+# How many prompts were longer than the model limit and lost their middle part.
+PROMPTS_CUT = [0]
+
+
 def load_roles() -> Dict[str, Dict[str, Dict[str, Any]]]:
     roles: Dict[str, Dict[str, Dict[str, Any]]] = {}
     for lang, fname in (("en", "roles.json"), ("vi", "roles_vi.json")):
@@ -239,6 +243,7 @@ def render_prompt(tokenizer, msgs: List[Dict[str, str]], prefix: str, max_prompt
 
     ids = tokenizer.encode(text, add_special_tokens=False)
     if len(ids) > max_prompt_tokens:
+        PROMPTS_CUT[0] += 1
         head = max_prompt_tokens // 3
         tail = max_prompt_tokens - head
         ids = ids[:head] + ids[-tail:]
@@ -555,12 +560,25 @@ def run_single_model(
     split: str = "validation",
     selected_prompts: Optional[Sequence[str]] = None,
     logprobs: int = 0,
+    readings: Optional[Sequence[str]] = None,
+    task_prompts: Optional[Dict[str, List[str]]] = None,
+    max_model_len: int = 0,
+    limit: int = 0,
 ) -> None:
+    """
+    `readings` (e.g. cut, full, tfidf_inq) replaces the saved reading of every question by one built from its full passage,
+    and writes to `<out_root>/<reading>/<task>/parts`. None keeps the saved reading. With `readings`, a prompt that does
+    not fit the model stops the run instead of losing its middle part.
+    """
     cfg = dict(PAPER_MODELS[llm_key])
+    if max_model_len:
+        cfg["max_model_len"] = int(max_model_len)
+    task_prompts = task_prompts or {}
     roles = load_roles()
     is_harmony = bool(cfg.get("harmony", False))
     use_prompts = list(selected_prompts) if selected_prompts else list(SETTINGS)
-    for pr in use_prompts:
+    default_prompts = use_prompts
+    for pr in use_prompts + [p for ps in task_prompts.values() for p in ps]:
         if pr not in SETTINGS:
             raise ValueError(f"Unknown prompt {pr!r}; expected subset of {SETTINGS}")
 
@@ -591,9 +609,14 @@ def run_single_model(
 
     # Check already-completed shards before loading any model
     todo = []
-    for task in tasks:
+    for reading, task in [(r, t) for r in (readings or [None]) for t in tasks]:
         q_df = pd.read_parquet(REPO / "data" / "questions" / split / task / "questions.parquet")
-        parts_dir = out_root / task / "parts"
+        if limit:
+            q_df = q_df.iloc[longest_and_first(q_df["context"], limit)].reset_index(drop=True)
+        if reading:
+            q_df = with_reading(q_df, task, reading)
+        use_prompts = task_prompts.get(task) or default_prompts
+        parts_dir = (out_root / reading if reading else out_root) / task / "parts"
         parts_dir.mkdir(parents=True, exist_ok=True)
         for ph in phases:
             expected_rows = len(q_df) * (len(SETTINGS) if ph == "links" else len(use_prompts))
@@ -610,7 +633,7 @@ def run_single_model(
                         continue
                 except Exception:
                     pass
-            todo.append((task, ph, fpath, q_df))
+            todo.append((task, ph, fpath, q_df, use_prompts, reading))
 
     if not todo:
         print(f"[DONE] All requested phases for {llm_key} are already complete!")
@@ -643,8 +666,9 @@ def run_single_model(
         tokenizer = engine.get_tokenizer()
         print(f"[Loaded] {llm_key} ready in {time.time() - t_load:.1f}s", flush=True)
 
-    for task, ph, fpath, q_df in todo:
+    for task, ph, fpath, q_df, use_prompts, reading in todo:
         lang = TASK_LANG[task]
+        PROMPTS_CUT[0] = 0
         t0 = time.time()
         print(f"\n[RUN] {llm_key} | {split}/{task} ({len(q_df)} qs) | phase={ph} | prompts={use_prompts if ph == 'answers' else SETTINGS} | logprobs={logprobs} ...", flush=True)
 
@@ -658,6 +682,11 @@ def run_single_model(
             max_toks = 256 if is_harmony else int(KIND_CFG["direct"]["max_tokens"][lang])
             stops = None if is_harmony else list(KIND_CFG["direct"]["stop"])
             temp = 0.3
+
+        if reading:
+            print(f"      reading={reading} | prompts longer than the model limit: {PROMPTS_CUT[0]}", flush=True)
+            if PROMPTS_CUT[0]:
+                raise SystemExit(f"{task}/{reading}: {PROMPTS_CUT[0]} prompts do not fit {cfg['max_model_len']} tokens. Raise --max-model-len.")
 
         if use_l4_ollama:
             raw_outs = _ollama_generate_batch(
@@ -719,6 +748,8 @@ def run_single_model(
                     "cut_off": bool(r["finish_reason"] == "length"),
                     "run_id": f"colab_{llm_key}_{split}",
                 }
+                if reading:
+                    rec["reading"] = reading
                 if logprobs > 0:
                     for k_lp in ("mean_logprob", "min_logprob", "sum_logprob", "mean_margin", "mean_entropy"):
                         rec[k_lp] = r.get(k_lp, float("nan"))
@@ -726,6 +757,26 @@ def run_single_model(
 
         pd.DataFrame(records).to_parquet(fpath, index=False)
         print(f"[SAVED] {fpath} ({len(records)} rows) in {time.time() - t0:.1f}s", flush=True)
+
+
+def longest_and_first(texts, limit: int) -> List[int]:
+    """Rows of a small test: half of them the longest passages (these can overflow the model), the rest from the top."""
+    by_len = sorted(range(len(texts)), key=lambda i: -len(texts.iloc[i]))[: max(1, limit // 2)]
+    rest = [i for i in range(len(texts)) if i not in set(by_len)][: max(0, limit - len(by_len))]
+    return sorted(by_len + rest)
+
+
+def with_reading(q_df: pd.DataFrame, task: str, reading: str) -> pd.DataFrame:
+    """Same length limit as the saved KG reading of this dataset. `full` is the whole passage, never shortened."""
+    from agentrouter_train.evidence import build_views, split_paragraphs
+    from run_upgrade import TASKS as READING_TASKS
+
+    budget = int(READING_TASKS[task]["budget"])
+    if reading == "full":
+        text = ["\n\n".join(split_paragraphs(c)[1]) for c in q_df["context"]]
+    else:
+        text = [build_views(q, c, budget, [reading])[reading] for q, c in zip(q_df["question"], q_df["context"])]
+    return q_df.assign(reading=text)
 
 
 def merge_shards(
@@ -821,6 +872,10 @@ def main() -> None:
     ap.add_argument("--out-root", default="", help="Output root (defaults to data/llm_answers/paper_models/<split>)")
     ap.add_argument("--merge", action="store_true", help="Merge model shards into final parquet files")
     ap.add_argument("--merge-models", default=",".join(PAPER_MODELS.keys()), help="Comma-separated models to merge")
+    ap.add_argument("--readings", default="", help="Comma-separated readings built from the full passage: cut,full,tfidf_inq,graph")
+    ap.add_argument("--task-prompts", default="", help="Prompts per dataset, e.g. hotpotqa=cot,vimqa=react_reflect")
+    ap.add_argument("--max-model-len", type=int, default=0, help="Overrides the model's context limit in tokens")
+    ap.add_argument("--limit", type=int, default=0, help="Small test: this many questions per dataset, half of them the longest")
     ap.add_argument("--dry-run", action="store_true", help="Validate tokenizers & prompt templates without GPU weights")
     args = ap.parse_args()
 
@@ -847,6 +902,10 @@ def main() -> None:
         split=args.split,
         selected_prompts=selected_prompts,
         logprobs=int(args.logprobs),
+        readings=[r.strip() for r in args.readings.split(",") if r.strip()] or None,
+        task_prompts={k: v.split("+") for k, v in (x.split("=") for x in args.task_prompts.split(",") if x.strip())},
+        max_model_len=args.max_model_len,
+        limit=args.limit,
     )
 
 

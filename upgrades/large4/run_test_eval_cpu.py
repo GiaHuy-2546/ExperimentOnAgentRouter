@@ -165,6 +165,7 @@ def _fit_eval_pool(
     agents: Sequence[str],
     seeds: Sequence[int],
     l2_softmax: float = 15.0,
+    keep_answers: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, np.ndarray]]:
     """Train Best Single, MSE Scorer, Listwise Scorer strictly on `b_tr`; evaluate ONCE on `b_te`."""
     task = b_te["task"]
@@ -244,6 +245,8 @@ def _fit_eval_pool(
         summary["comparisons_95ci"]["vimqa_non_yesno_listwise_vs_best_single"] = boot_ci((lw_f1 - bs_f1)[mn], gn)
         summary["comparisons_95ci"]["vimqa_non_yesno_listwise_vs_mbr"] = boot_ci((lw_f1 - mbr_f1)[mn], gn)
 
+    if keep_answers is not None:
+        keep_answers.update(selector=lw_runs, best_single=list(b_te["matrix"][best_agent_name]), best_single_agent=best_agent_name)
     raw_arrays = {"listwise_f1": lw_f1, "listwise_em": lw_em, "mse_f1": mse_f1, "mbr_f1": mbr_f1, "mv_f1": mv_f1, "best_single_f1": bs_f1}
     return summary, raw_arrays
 
@@ -256,8 +259,10 @@ def _fit_eval_stopping_order(
     prices: Sequence[float],
     cascade_taus: Sequence[float],
     seeds: Sequence[int],
+    keep: Optional[Dict[str, Dict[str, list]]] = None,
 ) -> Dict[str, Any]:
-    """Fit ActionRouter stopping policies strictly on `b_tr`; evaluate ONCE on `b_te` with real measured L4 latency."""
+    """`keep`, if given, is filled with the answers, calls and F1 of every question: {policy: {"answers"|"calls"|"f1"|"em": one entry per seed}}.
+    Fit ActionRouter stopping policies strictly on `b_tr`; evaluate ONCE on `b_te` with real measured L4 latency."""
     task = b_te["task"]
     n_te = b_te["n"]
     golds_te = b_te["golds"]
@@ -329,6 +334,7 @@ def _fit_eval_stopping_order(
     f1_store: Dict[str, List[np.ndarray]] = {}
     em_store: Dict[str, List[np.ndarray]] = {}
     sp_store: Dict[str, List[np.ndarray]] = {}
+    ans_store: Dict[str, List[List[str]]] = {}
     tr_folds = np.array(b_tr["folds"], dtype=int)
     if len(set(tr_folds.tolist())) < 2:
         tr_folds = np.arange(len(tr_items)) % min(5, max(2, len(tr_items)))
@@ -338,6 +344,7 @@ def _fit_eval_stopping_order(
         scorer = fit_final_scorer(reader, tr_items, b_tr["golds"], order, actions, int(si))
         for name, rule in rules.items():
             ans_te, sp_te, _ = run_policy(RulePolicy(reader, order, actions, scorer, rule), te_items)
+            ans_store.setdefault(name, []).append(list(ans_te))
             f1_a, em_a = score_arrays(ans_te, golds_te)
             f1_store.setdefault(name, []).append(f1_a)
             em_store.setdefault(name, []).append(em_a)
@@ -347,9 +354,14 @@ def _fit_eval_stopping_order(
             ans_te, sp_te, _ = run_policy(router, te_items)
             f1_a, em_a = score_arrays(ans_te, golds_te)
             name = f"learned_stop_p_{price:g}"
+            ans_store.setdefault(name, []).append(list(ans_te))
             f1_store.setdefault(name, []).append(f1_a)
             em_store.setdefault(name, []).append(em_a)
             sp_store.setdefault(name, []).append(np.array(sp_te, dtype=np.float64))
+
+    if keep is not None:
+        for name in f1_store:
+            keep[name] = {"answers": ans_store[name], "calls": sp_store[name], "f1": f1_store[name], "em": em_store[name]}
 
     ref_f1_all = np.mean(f1_store[f"scorer_always_{k_max}"], axis=0)
     for name in f1_store:
@@ -910,8 +922,67 @@ def _render_cpu_report(res: Dict[str, Any]) -> str:
     return "\n".join(L) + "\n"
 
 
+def _run_rows_7_8(bundles_tr, bundles_te, cfg, models, prompts, seeds, l2_softmax, telemetry, out_dir, smoke) -> None:
+    """
+    Rows 7 (selector, 9 answers) and 8 (selector with early stop) of the paper's table, with the frozen settings.
+    Saves every question's answer, F1 and number of calls, so that intervals and the error analysis need no new run.
+    """
+    price = float(cfg["axis1_stopping"]["price_p"])
+    router_file = REPO / "results/large_model/two_axis/step4b_t4/out/test_formula_fixed_per_q.npz"
+    router = np.load(router_file) if router_file.exists() and not smoke else {}
+    out: Dict[str, Any] = {"meta": {"seeds": list(seeds), "price": price, "smoke": bool(smoke)}, "tasks": {}}
+    rows: List[Dict[str, Any]] = []
+    for task, b_te in bundles_te.items():
+        b_tr = bundles_tr[task]
+        log(f"[{task}] rows 7 and 8 (val={b_tr['n']} -> eval={b_te['n']}) ...")
+        answers: Dict[str, Any] = {}
+        pool, raw = _fit_eval_pool(b_tr, b_te, [agent_id(m, p) for m in models for p in prompts], seeds=seeds, l2_softmax=l2_softmax, keep_answers=answers)
+        key = cfg["axis1_stopping"]["default_order_by_task"][task]
+        kind, source = key.rsplit("_", 1)
+        by_llm = {parse_backbone_role(a)[0]: a for a in cfg["pool_b_lite"]["task_3x1_agents"][task]} if source == "3x1" else {m: agent_id(m, "raw") for m in models}
+        first = ("gpt_oss_20b", "qwen2p5_7b", "llama3_8b") if kind == "strong_first" else ("qwen2p5_7b", "llama3_8b", "gpt_oss_20b")
+        latency, _ = load_backbone_latencies(telemetry, lang=b_te["lang"])
+        keep: Dict[str, Dict[str, list]] = {}
+        stop = _fit_eval_stopping_order(b_tr, b_te, [by_llm[m] for m in first], latency, [price], [], seeds, keep=keep)
+        early, three = keep[f"learned_stop_p_{price:g}"], keep["scorer_always_3"]
+        f1 = {"single": raw["best_single_f1"], "selector": raw["listwise_f1"], "early_stop": np.mean(early["f1"], axis=0), "always_3": np.mean(three["f1"], axis=0)}
+        if f"{task}__K9__f1" in router and len(router[f"{task}__K9__f1"]) == b_te["n"]:
+            f1["router"] = router[f"{task}__K9__f1"]
+        pairs = [("early_stop", x) for x in ("single", "router", "always_3", "selector")] + [("selector", x) for x in ("single", "router")]
+        yn = b_te["is_yesno"]
+        groups = np.array(b_te["groups"])
+        slices = {"all": np.ones(b_te["n"], bool)}
+        if task == "vimqa":
+            slices.update(yes_no=yn, not_yes_no=~yn)
+        rec = {"n": b_te["n"], "order": stop["order"], "best_single_agent": answers["best_single_agent"], "calls": float(np.mean(early["calls"])),
+               "calls_share": {str(k): float(np.mean(np.array(early["calls"]) == k)) for k in (1, 2, 3)},
+               "f1": {s: {k: pct(v[m]) for k, v in f1.items()} for s, m in slices.items() if m.any()},
+               "diff_95ci": {s: {f"{a}_minus_{b}": boot_ci((f1[a] - f1[b])[m], groups[m]) for a, b in pairs if b in f1} for s, m in slices.items() if m.any()},
+               "ceiling_9": pool["ceiling"]["f1"]}
+        out["tasks"][task] = rec
+        for i, qid in enumerate(b_te["qids"]):
+            row = {"task": task, "qid": qid, "group": b_te["groups"][i], "is_yesno": bool(yn[i]), "single_answer": answers["best_single"][i],
+                   **{f"{k}_f1": float(v[i]) for k, v in f1.items()}}
+            for j, s in enumerate(seeds):
+                row.update({f"selector_answer_s{s}": answers["selector"][j][i], f"early_answer_s{s}": early["answers"][j][i], f"early_calls_s{s}": int(early["calls"][j][i])})
+            rows.append(row)
+        write_json(out, out_dir / "rows_7_8_results.json")
+        import pandas as pd
+        pd.DataFrame(rows).to_parquet(out_dir / "rows_7_8_per_question.parquet", index=False)
+        log(f"[{task}] F1 {rec['f1']['all']} | calls {rec['calls']:.3f}")
+    lines = ["# Rows 7 and 8: selector and selector with early stop", "", "| Dataset | Questions | Single | Router | Selector (9) | Early stop | Calls |", "|:--|:--|--:|--:|--:|--:|--:|"]
+    for t, r in out["tasks"].items():
+        for s, v in r["f1"].items():
+            lines.append(f"| {t} | {s} | {v['single']} | {v.get('router', '-')} | {v['selector']} | {v['early_stop']} | {r['calls']:.2f} |")
+    lines += ["", "| Dataset | Questions | Difference | F1 [95% interval] |", "|:--|:--|:--|:--|"]
+    lines += [f"| {t} | {s} | {k.replace('_minus_', ' - ')} | {fmt_ci(v)} |" for t, r in out["tasks"].items() for s, d in r["diff_95ci"].items() for k, v in d.items()]
+    (out_dir / "rows_7_8_report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    log("DONE rows 7 and 8")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--rows-7-8", action="store_true", help="Only the 9-answer selector and the frozen early stop, saved per question")
     ap.add_argument("--repo", default=str(REPO))
     ap.add_argument("--config", default=str(REPO / "results/large_model/two_axis/frozen_large4_config.json"))
     ap.add_argument("--telemetry", default=str(REPO / "results/large_model/two_axis/telemetry_large4.json"))
@@ -955,6 +1026,10 @@ def main() -> None:
         else:
             bundles_tr[task] = load_task_bundle_split(task, repo_root=repo_root, split="validation", models=models, prompts=prompts, include_qwen9b=True, limit=args.limit)
             bundles_te[task] = load_task_bundle_split(task, repo_root=repo_root, split="test", allow_test=True, models=models, prompts=prompts, include_qwen9b=True, limit=args.limit)
+
+    if args.rows_7_8:
+        _run_rows_7_8(bundles_tr, bundles_te, cfg, models, prompts, agg_seeds, l2_soft, args.telemetry, out_dir, args.smoke_val_only)
+        return
 
     total_eval_q = sum(b["n"] for b in bundles_te.values())
     results: Dict[str, Any] = {

@@ -63,10 +63,10 @@ def multiword_names(text: str) -> List[str]:
 
 
 def rank_paragraphs(question: str, titles: Sequence[str], paras: Sequence[str]) -> Dict[str, List[int]]:
-    """Return the paragraph order for `tfidf` and for `graph`."""
+    """Return the paragraph order for `tfidf`, for `tfidf_inq` (keywords + the title bonus of `graph`, no graph) and for `graph`."""
     n = len(paras)
     if n <= 1:
-        return {"tfidf": list(range(n)), "graph": list(range(n))}
+        return {m: list(range(n)) for m in ("tfidf", "tfidf_inq", "graph")}
     from sklearn.feature_extraction.text import TfidfVectorizer
 
     vec = TfidfVectorizer(ngram_range=(1, 2), sublinear_tf=True).fit(list(paras) + [question])
@@ -88,12 +88,13 @@ def rank_paragraphs(question: str, titles: Sequence[str], paras: Sequence[str]) 
 
     in_question = np.array([1.0 if len(b) > 3 and b.lower() in question.lower() else 0.0 for b in bases])
     seed = sim / (sim.max() + 1e-9) + in_question
+    keyword_order = np.argsort(-seed).tolist()
     seed = seed / (seed.sum() + 1e-9)
     trans = adj / np.maximum(adj.sum(1, keepdims=True), 1e-9)
     score = seed.copy()
     for _ in range(20):
         score = 0.5 * seed + 0.5 * (trans.T @ score)
-    return {"tfidf": np.argsort(-sim).tolist(), "graph": np.argsort(-score).tolist()}
+    return {"tfidf": np.argsort(-sim).tolist(), "tfidf_inq": keyword_order, "graph": np.argsort(-score).tolist()}
 
 
 def pack(order: Sequence[int], paras: Sequence[str], budget: int) -> str:
@@ -120,7 +121,7 @@ def cut_head_tail(context: str, budget: int) -> str:
 def build_views(question: str, context: str, budget: int, modes: Sequence[str] = READING_MODES) -> Dict[str, str]:
     """Build every requested reading of one question."""
     titles, paras = split_paragraphs(context)
-    order = rank_paragraphs(question, titles, paras) if ("tfidf" in modes or "graph" in modes) else {}
+    order = rank_paragraphs(question, titles, paras) if {"tfidf", "tfidf_inq", "graph"} & set(modes) else {}
     views: Dict[str, str] = {}
     for m in modes:
         if m == "cut":
